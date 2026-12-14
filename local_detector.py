@@ -142,6 +142,14 @@ EXIT_POST_TIMEOUT_S = 25.0
 # Narrow doorway cameras lose sight of walking visitors in 2-4s; 3.5s filters door
 # bounces and gives employee recognition extra time before confirming walk-ins.
 ENTRY_CONFIRM_SECONDS = 3.5
+# A track that walks out and back in within this window, never lost in between, is the same person.
+# The backend resumes the visitor that exit was given to (2026-12-14 15:15: VIS-2026-1472 left on #39 and
+# came straight back on #39 holding a phone to his face; face and body Re-ID both missed, minting 1474).
+SAME_TRACK_REENTRY_WINDOW_S = 60.0
+# Entry photo framing: a person cut off by the frame edge (walking up close to the camera) gives a
+# half-body photo that body Re-ID scores 0.15-0.25 lower against full-body exit photos.
+FULL_BODY_EDGE_MARGIN = 0.02   # box within 2% of the top/bottom frame edge counts as cut off
+FULL_BODY_MAX_ASPECT = 0.65    # width/height above this is a waist-up or occluded box, not a standing body
 
 
 def log_exit_debug(event: dict) -> None:
@@ -360,10 +368,14 @@ class DashboardSyncClient:
         appearance: Optional[str] = None,
         face_embedding: Optional[List[float]] = None,
         body_embedding: Optional[List[float]] = None,
-        is_waiting: Optional[bool] = True,
-        waiting_seconds: Optional[int] = 0,
+        is_waiting: Optional[bool] = None,
+        waiting_seconds: Optional[int] = None,
+        same_track_as_last_exit: Optional[bool] = None,
     ) -> None:
-        """Enqueue a visitor face detection event with snapshot and biometric vector."""
+        """Enqueue a visitor face detection event with snapshot and biometric vector.
+
+        `same_track_as_last_exit`: this entry is the same unbroken track that crossed out moments ago
+        (within SAME_TRACK_REENTRY_WINDOW_S); the backend resumes whoever that exit was given to."""
         payload = {
             "face_image_base64": face_image_base64,
             "face_embedding": face_embedding,
@@ -380,10 +392,15 @@ class DashboardSyncClient:
             "waiting_seconds": waiting_seconds,
             "in_exit_area": self._in_exit_area(tracker_id),
         }
+        if same_track_as_last_exit:
+            payload["same_track_as_last_exit"] = True
         self._enqueue("visitor_detect", payload)
 
     def send_visitor_zone_update(self, payload: dict) -> None:
         """Enqueue live visitor zone dwell update or departure."""
+        # Tracker numbers are per camera process: the backend stores the camera with an exit so a same-track
+        # re-entry is only tied to an exit from this camera.
+        payload.setdefault("camera_name", self.camera_name)
         self._enqueue("visitor_zone_update", payload)
 
     def send_delete_visitor(self, person_id: str) -> None:
@@ -1915,10 +1932,20 @@ class VisitorZoneTracker:
     # Seconds of continuous staff contact / department engagement that ends a waiting streak.
     ATTENDED_RESET_SECONDS = 10.0
 
-    def __init__(self, sync_client: Optional[Any] = None, sync_interval: float = 4.0, waiting_cutoff_seconds: float = 900.0):
+    def __init__(
+        self,
+        sync_client: Optional[Any] = None,
+        sync_interval: float = 4.0,
+        waiting_cutoff_seconds: float = 900.0,
+        tracks_waiting: bool = True,
+    ):
         self.sync_client = sync_client
         self.sync_interval = float(sync_interval)
         self.waiting_cutoff_seconds = float(waiting_cutoff_seconds)
+        # Door (entry/exit) cameras see a visitor for a few seconds only and rarely recognise staff
+        # there, so they never judge waiting: no streak, and the waiting fields are left out of the
+        # backend sync so they cannot overwrite what a floor camera reported.
+        self.tracks_waiting = bool(tracks_waiting)
         # track_key -> session dict
         self.sessions: Dict[str, dict] = {}
         self.track_to_pid: Dict[int, str] = {}
@@ -2001,8 +2028,8 @@ class VisitorZoneTracker:
                 "current_dept_streak": 0.0,
                 "zone_dwell": {"Main Showroom": 0.0},
                 "last_log_ts": now_ts,
-                "waiting_seconds": init_w_sec,
-                "is_waiting": not is_employee_nearby and not is_in_dept_raw,
+                "waiting_seconds": init_w_sec if self.tracks_waiting else 0.0,
+                "is_waiting": self.tracks_waiting and not is_employee_nearby and not is_in_dept_raw,
                 "waiting_breach": init_breach,
             }
 
@@ -2034,7 +2061,7 @@ class VisitorZoneTracker:
         # Once the visitor has been attended for >= ATTENDED_RESET_SECONDS in a row the
         # streak restarts from zero. The short grace avoids resetting on a staff
         # detection flicker. `waiting_breach` stays sticky once a streak hit the cutoff.
-        is_waiting_now = (not is_employee_nearby) and (not is_in_dept_raw)
+        is_waiting_now = self.tracks_waiting and (not is_employee_nearby) and (not is_in_dept_raw)
         session["is_waiting"] = is_waiting_now
 
         if is_waiting_now:
@@ -2160,7 +2187,7 @@ class VisitorZoneTracker:
         # Biometric verification for unmapped turnaround tracks
         if not session and self.sessions:
             if exit_face_emb is not None and hasattr(self, "identity_manager") and self.identity_manager:
-                # 1. Match against active sessions using biometric face embeddings (>= 0.55)
+                # 1. Match against active sessions using biometric face embeddings (>= 0.65)
                 best_tid = None
                 best_sim = 0.0
                 track_embs = getattr(self.identity_manager, "track_embeddings", {})
@@ -2302,10 +2329,11 @@ class VisitorZoneTracker:
             "current_zone": top_zone,
             "zone_dwell": formatted_dwell,
             "exit_time": exit_time,
-            "waiting_seconds": w_sec,
-            "is_waiting": is_w,
-            "waiting_breach": is_breach,
         }
+        if self.tracks_waiting:
+            payload["waiting_seconds"] = w_sec
+            payload["is_waiting"] = is_w
+            payload["waiting_breach"] = is_breach
         if "face_image_base64" in session:
             payload["face_image_base64"] = session.pop("face_image_base64")
         if "exit_image_base64" in session:
@@ -4638,6 +4666,28 @@ def enhance_visitor_portrait(crop_bgr: Optional[np.ndarray]) -> np.ndarray:
         return crop_bgr
 
 
+def is_full_body_box(
+    box: Optional[Tuple[float, float, float, float]],
+    frame_hw: Tuple[int, int],
+) -> bool:
+    """Whether a person box shows the whole body: not cut by the top/bottom frame edge, standing proportions.
+
+    Entry photos are compared with full-body exit photos, so a sharp close-up cut at the waist matches the
+    same person worse than a smaller full-body frame (2026-12-14: VIS-2026-1474 and 1475 were the waist-up
+    close-ups of VIS-2026-1472 and scored 0.53-0.74 against his own photos)."""
+    if box is None:
+        return False
+    fh = int(frame_hw[0])
+    if fh <= 0:
+        return False
+    x1, y1, x2, y2 = (float(v) for v in box)
+    bw, bh = max(1.0, x2 - x1), max(1.0, y2 - y1)
+    margin = fh * FULL_BODY_EDGE_MARGIN
+    if y2 >= fh - margin or y1 <= margin:
+        return False
+    return (bw / bh) <= FULL_BODY_MAX_ASPECT
+
+
 def extract_visitor_body_crop(
     clean_frame: Optional[np.ndarray],
     person_box: Tuple[float, float, float, float],
@@ -5169,7 +5219,7 @@ def transfer_track_handoff_state(
                     "zone_dwell": dict(matched_cand.get("zone_dwell", {"Main Showroom": 0.0})),
                     "last_log_ts": now_ts,
                     "waiting_seconds": w_inherited,
-                    "is_waiting": True,
+                    "is_waiting": visitor_zone_tracker.tracks_waiting,
                     "waiting_breach": br_inherited,
                 }
             else:
@@ -5696,11 +5746,17 @@ def run_local_detector(
         is_entrance=is_entrance,
     )
     waiting_cutoff_sec = float(waiting_cutoff_seconds or 900.0)
+    # Entry/exit cameras only record Inside / Left; waiting is judged by floor cameras.
+    has_entry_line = isinstance(entry_line_cfg, dict) and bool(entry_line_cfg.get("enabled", True))
+    is_door_camera = bool(is_entrance or is_exit or has_entry_line)
     visitor_zone_tracker = VisitorZoneTracker(
         sync_client=sync_client,
         sync_interval=4.0,
         waiting_cutoff_seconds=waiting_cutoff_sec,
+        tracks_waiting=not is_door_camera,
     )
+    if is_door_camera:
+        print("[WAITING] Door camera: waiting time is not tracked here (floor cameras handle it).")
     zone_manager.visitor_tracker = visitor_zone_tracker
 
     # Face Embedding & Identity Recovery System (ArcFace + pgvector + 14-Day Retention)
@@ -5732,8 +5788,9 @@ def run_local_detector(
     )
     sim_thresh = similarity_thresh if similarity_thresh is not None else settings.FACE_SIMILARITY_THRESHOLD
     # Employee recognition keeps sim_thresh (0.32) for high recall against enrolled staff
-    # Visitor re-identification uses strict 0.55 so distinct customers are minted separate IDs
-    visitor_sim_thresh = 0.55
+    # Visitor re-identification uses the calibrated ArcFace bar (0.65). It was 0.55, and some stored CCTV
+    # faces score 0.6+ against strangers: on 2026-12-14 the edge labelled 49 different tracks VIS-2026-1388.
+    visitor_sim_thresh = float(settings.FACE_SIMILARITY_THRESHOLD)
     visitor_vector_store = PgVectorStoreManager(db=db_session, similarity_threshold=visitor_sim_thresh, only_today=True)
     employee_vector_store = PgVectorStoreManager(db=db_session, similarity_threshold=sim_thresh)
     identity_manager = IdentityRecoveryManager(
@@ -5937,6 +5994,8 @@ def run_local_detector(
     pending_line_crossings: Dict[int, dict] = {}
     confirmed_visitor_tracks: Set[int] = set()
     confirmed_staff_crossings: Set[int] = set()
+    # Track id -> time it last crossed out as a visitor (same-track re-entry, SAME_TRACK_REENTRY_WINDOW_S)
+    recent_track_exits: Dict[int, float] = {}
     # Posters / standees / mannequins: tracks with zero movement for static_decor_seconds (0 disables)
     static_decor_tracker = StaticDecorTracker(
         static_seconds=static_decor_seconds,
@@ -6270,6 +6329,7 @@ def run_local_detector(
                     visitor_zone_tracker.forget_track(tid)
                     track_best_snapshots.pop(tid, None)
                     notified_track_ids.discard(tid)
+                    recent_track_exits.pop(tid, None)
                 if decor_ids:
                     tracked_objects = {tid: box for tid, box in tracked_objects.items() if tid not in decor_ids}
 
@@ -6339,6 +6399,7 @@ def run_local_detector(
                     visitor_zone_tracker.forget_track(old_id)
                     notified_track_ids.discard(old_id)
                     track_best_snapshots.pop(old_id, None)
+                    recent_track_exits.pop(old_id, None)
                     track_sla_snapshots_sent.discard(old_id)
                     track_sla_snapshots_sent.discard(f"track_{old_id}")
                     track_last_recognition_attempt.pop(str(old_id), None)
@@ -6417,6 +6478,8 @@ def run_local_detector(
                 # Case 3: Visitor departure across entrance line
                 was_confirmed_track = exit_id in confirmed_visitor_tracks
                 confirmed_visitor_tracks.discard(exit_id)
+                if is_entrance:
+                    recent_track_exits[exit_id] = now_ts
                 if getattr(zone_manager, "visitor_tracker", None) and is_entrance:
                     exit_box = tracked_objects.get(exit_id)
                     exit_img = None
@@ -6805,6 +6868,11 @@ def run_local_detector(
                                         bh_curr = max(1, y2 - y1)
                                         ar_curr = float(bw_curr) / float(bh_curr)
                                         is_box_unoccluded = False
+                                        # Full-body framing outranks face sharpness: a close-up cut at the waist
+                                        # (sharpest face) must not replace a full-body photo, see is_full_body_box.
+                                        new_full = is_full_body_box((x1, y1, x2, y2), (h, w))
+                                        portrait_changed = False
+                                        completeness_upgrade = False
 
                                         if snap_info is None:
                                             snap_info = {
@@ -6816,11 +6884,13 @@ def run_local_detector(
                                                 "portrait": body_crop,
                                                 "conf": float(matched_face["conf"]),
                                                 "box_aspect": ar_curr,
+                                                "full_body": new_full,
                                                 # Clothing tag voted over the track's portraits, not taken from one frame.
                                                 "tag_voter": TagVoter(),
                                             }
                                             track_best_snapshots[obj_id] = snap_info
                                             snap_info["tag_voter"].add(body_crop)
+                                            portrait_changed = True
                                         else:
                                             is_box_unoccluded = (snap_info.get("box_aspect", 0.5) < 0.30 and ar_curr >= 0.32 and bw_curr >= 50)
                                             if "tag_voter" not in snap_info:
@@ -6828,12 +6898,23 @@ def run_local_detector(
                                                 snap_info["tag_voter"] = TagVoter()
                                                 if snap_info.get("portrait") is not None and snap_info["portrait"].size > 0:
                                                     snap_info["tag_voter"].add(snap_info["portrait"])
-                                            if q_score > snap_info["best_score"] or is_box_unoccluded:
-                                                snap_info["best_score"] = max(snap_info["best_score"], q_score)
+                                            old_full = snap_info.get("full_body")
+                                            if old_full and not new_full:
+                                                take = False
+                                            elif new_full and old_full is False:
+                                                take = completeness_upgrade = True
+                                            else:
+                                                take = q_score > snap_info["best_score"] or is_box_unoccluded
+                                            if take:
+                                                # On a completeness upgrade the face score restarts from this frame, so
+                                                # later full-body frames compete on face quality among themselves.
+                                                snap_info["best_score"] = q_score if completeness_upgrade else max(snap_info["best_score"], q_score)
                                                 snap_info["portrait"] = body_crop
                                                 snap_info["conf"] = float(matched_face["conf"])
                                                 snap_info["box_aspect"] = ar_curr
+                                                snap_info["full_body"] = new_full
                                                 snap_info["tag_voter"].add(body_crop)
+                                                portrait_changed = True
 
                                         # Only dispatch photo to backend visitor registry if this person crossed the entry line
                                         if obj_id in confirmed_visitor_tracks:
@@ -6845,7 +6926,12 @@ def run_local_detector(
                                             else:
                                                 track_age = now_ts - snap_info["first_seen_ts"]
                                                 time_since_send = now_ts - snap_info["last_sent_ts"]
-                                                is_quality_upgrade = (q_score >= snap_info["best_score"] * 1.25) or (q_score >= snap_info["best_score"] + 0.15) or is_box_unoccluded
+                                                # Only re-send when the stored portrait changed this frame: re-sending
+                                                # replaces the backend's entry photo.
+                                                is_quality_upgrade = portrait_changed and (
+                                                    (q_score >= snap_info["best_score"] * 1.25) or (q_score >= snap_info["best_score"] + 0.15)
+                                                    or is_box_unoccluded or completeness_upgrade
+                                                )
                                                 if track_age <= 4.0 and is_quality_upgrade and time_since_send >= 0.40 and snap_info["sent_count"] < 4:
                                                     should_send = True
                                                     snap_info["best_score"] = max(snap_info["best_score"], q_score)
@@ -7081,20 +7167,22 @@ def run_local_detector(
                             # authoritative (otherwise a reset would be undone by the stale max).
                             tid_str = str(obj_id)
                             sess_xc = visitor_zone_tracker.sessions.get(tid_str)
-                            if sess_xc is not None and not sess_xc.get("xc_seeded"):
-                                sess_xc["xc_seeded"] = True
-                                xc_sec, xc_breach = cross_cam_tracker.get_visitor_waiting(pid_val)
-                                if xc_sec > w_sec or (xc_breach and not is_breach):
-                                    sess_xc["waiting_seconds"] = max(w_sec, xc_sec)
-                                    sess_xc["waiting_breach"] = is_breach or xc_breach
-                                    w_sec, is_waiting, is_breach, w_fmt = visitor_zone_tracker.get_waiting_info(obj_id)
+                            # Door cameras neither read nor write the shared waiting streak.
+                            if visitor_zone_tracker.tracks_waiting:
+                                if sess_xc is not None and not sess_xc.get("xc_seeded"):
+                                    sess_xc["xc_seeded"] = True
+                                    xc_sec, xc_breach = cross_cam_tracker.get_visitor_waiting(pid_val)
+                                    if xc_sec > w_sec or (xc_breach and not is_breach):
+                                        sess_xc["waiting_seconds"] = max(w_sec, xc_sec)
+                                        sess_xc["waiting_breach"] = is_breach or xc_breach
+                                        w_sec, is_waiting, is_breach, w_fmt = visitor_zone_tracker.get_waiting_info(obj_id)
 
-                            cross_cam_tracker.update_visitor_waiting(
-                                person_id=pid_val,
-                                waiting_seconds=w_sec,
-                                waiting_breach=is_breach,
-                                now_ts=now_ts,
-                            )
+                                cross_cam_tracker.update_visitor_waiting(
+                                    person_id=pid_val,
+                                    waiting_seconds=w_sec,
+                                    waiting_breach=is_breach,
+                                    now_ts=now_ts,
+                                )
                     else:
                         is_emp_near = False
                         w_sec = 0
@@ -7264,6 +7352,7 @@ def run_local_detector(
                                         "first_seen_ts": now_ts,
                                         "person_id": pid_val,
                                         "portrait": body_portrait,
+                                        "full_body": is_full_body_box((x1, y1, x2, y2), (h, w)),
                                     }
                         except Exception:
                             pass
@@ -7346,6 +7435,17 @@ def run_local_detector(
                         )
                     continue
 
+                # Keep the largest full-body frame seen while the entry is pending: walking in, people get close
+                # to the camera and the sharpest frames cut them off at the waist (see is_full_body_box).
+                p_box = tracked_objects.get(cid)
+                if p_box is not None and is_full_body_box(p_box, (h, w)):
+                    p_h = float(p_box[3]) - float(p_box[1])
+                    if p_h > cdata.get("full_body_h", 0.0) * 1.05:
+                        fb_crop = extract_visitor_body_crop(get_clean_frame(), p_box)
+                        if fb_crop is not None and fb_crop.size > 0:
+                            cdata["full_body_crop"] = fb_crop
+                            cdata["full_body_h"] = p_h
+
                 # Check B: Has the person sustained presence for >= ENTRY_CONFIRM_SECONDS? (Filtered bounce if exited sooner)
                 elapsed = now_ts - cdata["crossed_ts"]
                 if elapsed >= ENTRY_CONFIRM_SECONDS:
@@ -7371,15 +7471,30 @@ def run_local_detector(
                     print(f"[--> VISITOR ENTRY DETECTED] Customer #{cid}{pid_desc} sustained presence for >= {ENTRY_CONFIRM_SECONDS:.1f}s! Confirmed Footfall: {zone_manager.attendance_total}")
                     sync_client.send_entry_event(tracker_id=str(cid), confidence=0.94, person_id=pid)
 
+                    # Same unbroken track that crossed out moments ago (never lost since, so the number
+                    # was not handed to someone else): the backend resumes that exit's visitor.
+                    exit_ts = recent_track_exits.pop(cid, None)
+                    same_track_bounce = bool(
+                        exit_ts is not None
+                        and 0.0 <= now_ts - exit_ts <= SAME_TRACK_REENTRY_WINDOW_S
+                        and track_start_times.get(cid, now_ts) <= exit_ts
+                    )
+
                     # Extract best full-body portrait snapshot to send to visitor registry
                     snap_info = track_best_snapshots.get(cid)
                     port_img = snap_info.get("portrait") if snap_info else None
+                    port_full = bool(snap_info.get("full_body")) if snap_info else False
+                    if not port_full and cdata.get("full_body_crop") is not None:
+                        # A cut-off close-up loses to the best full-body frame of the confirmation window.
+                        port_img, port_full = cdata["full_body_crop"], True
                     if port_img is None:
                         c_box = tracked_objects.get(cid)
                         if c_box is not None:
                             port_img = extract_visitor_body_crop(get_clean_frame(), c_box)
+                            port_full = is_full_body_box(c_box, (h, w))
                         else:
                             port_img = cdata.get("crossing_crop")
+                            port_full = is_full_body_box(cdata.get("box"), (h, w))
 
                     b64_v: Optional[PendingJpeg] = None  # JPEG-encoded later by the sync worker
                     if port_img is not None and port_img.size > 0:
@@ -7411,7 +7526,11 @@ def run_local_detector(
                         appearance=clothing,
                         zone=z_name,
                         face_embedding=emb_list,
+                        same_track_as_last_exit=same_track_bounce,
                     )
+                    if same_track_bounce:
+                        log_exit_debug({"stage": "edge_same_track_reentry", "track": cid, "person_id": pid,
+                                        "since_exit_s": round(now_ts - exit_ts, 1)})
                     notified_track_ids.add(cid)
                     if port_img is not None and port_img.size > 0:
                         track_best_snapshots[cid] = {
@@ -7421,6 +7540,7 @@ def run_local_detector(
                             "first_seen_ts": now_ts,
                             "person_id": pid,
                             "portrait": port_img,
+                            "full_body": port_full,
                         }
 
             profiler.mark("entry_confirm")

@@ -91,6 +91,11 @@ class Settings(BaseSettings):
     OPEN_REENTRY_REID_MIN: float = 0.86
     OPEN_REENTRY_CLOTH_MIN: float = 0.80
     OPEN_REENTRY_MIN_ABSENCE_S: float = 60.0  # record unseen at least this long (else the person is still inside)
+    # Door bounce on one unbroken track: the edge flags an entry whose track crossed out at most this long
+    # ago (same_track_as_last_exit); the visitor that exit was given to resumes, without face/body Re-ID.
+    # 2026-12-14 15:15: VIS-2026-1472 left on #39 and was back on #39 5 s later, phone over his face:
+    # face 0.30, body 0.61 against his photos, so he became VIS-2026-1474.
+    SAME_TRACK_REENTRY_WINDOW_S: float = 60.0
     # Body-matched exits scoring below this are flagged "Needs Review" for staff to confirm or undo.
     # Labelled Main Gate pairs: of the accepted matches, 1 of 9 scoring >= 0.85 was wrong vs 9 of 25 below it.
     EXIT_CONFIDENT_SCORE: float = 0.85

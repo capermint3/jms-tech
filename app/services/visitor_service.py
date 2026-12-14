@@ -256,7 +256,7 @@ class VisitorService:
                     for s in data:
                         if isinstance(s, dict) and s.get("in"):
                             seg = {"in": s.get("in"), "out": s.get("out")}
-                            for k in ("in_img", "out_img"):
+                            for k in ("in_img", "out_img", "out_trk", "out_cam"):
                                 if s.get(k):
                                     seg[k] = s[k]
                             segs.append(seg)
@@ -283,14 +283,27 @@ class VisitorService:
     def _save_visit_log(self, record: PersonIdentity, segs: List[dict]) -> None:
         record.visit_log = json.dumps(segs)
 
-    def _close_visit_segment(self, record: PersonIdentity, when: Optional[datetime]) -> None:
-        """Close the open segment (if any) at `when`. Safe to call repeatedly."""
+    def _close_visit_segment(
+        self,
+        record: PersonIdentity,
+        when: Optional[datetime],
+        tracker_id: Optional[str] = None,
+        camera_name: Optional[str] = None,
+    ) -> None:
+        """Close the open segment (if any) at `when`. Safe to call repeatedly.
+
+        `tracker_id` / `camera_name`: the track that walked out, kept as out_trk / out_cam so the same track
+        walking straight back in resumes this visitor (_match_same_track_reentry)."""
         segs = self._load_visit_log(record)
         if not segs or segs[-1]["out"] is not None:
             return
         entry = datetime.fromisoformat(segs[-1]["in"])
         end = to_ist(when) or entry
         segs[-1]["out"] = max(end, entry).isoformat()
+        if tracker_id:
+            segs[-1]["out_trk"] = str(tracker_id)
+            if camera_name:
+                segs[-1]["out_cam"] = str(camera_name)
         self._save_visit_log(record, segs)
 
     def _set_segment_image(self, record: PersonIdentity, key: str, url: Optional[str], idx: int = -1) -> None:
@@ -322,6 +335,44 @@ class VisitorService:
                 os.remove(path)
             except Exception:
                 pass
+
+    def _may_replace_entry_photo(self, record: PersonIdentity, tracker_id: Optional[str]) -> bool:
+        """The entry photo is fixed once set. The one exception is the edge refining it: the track that
+        registered the visitor sends better portraits during its first seconds (local_detector, track_age
+        <= 4 s), so allow replacement only from that tracker, within APPEARANCE_REFINE_SECONDS of
+        registration, before any re-entry.
+        2026-12-14: VIS-2026-1388's entry photo was replaced at 12:38, 14:29 and 14:42 by three different
+        people the edge had mislabelled as her; each was checked only against the previous (already wrong)
+        photo, and her real 10:43 photo was deleted."""
+        if not getattr(record, "avatar_url", None):
+            return True
+        if not tracker_id or str(tracker_id) != str(registration_tracker(record.notes) or ""):
+            return False
+        if len(self._load_visit_log(record)) > 1:
+            return False
+        created = to_ist(record.created_at)
+        if created is None:
+            return False
+        return (datetime.now(IST) - created).total_seconds() <= self.APPEARANCE_REFINE_SECONDS
+
+    def _replace_entry_photo(self, record: PersonIdentity, crop: np.ndarray) -> Optional[str]:
+        """Write `crop` as the visitor's entry photo (caller checked _may_replace_entry_photo). The first
+        visit's log photo follows it, and the old file is removed when nothing else shows it."""
+        os.makedirs("static/uploads/visitors", exist_ok=True)
+        now_epoch = int(datetime.now(timezone.utc).timestamp())
+        filename = f"{record.person_id}_{now_epoch}.jpg"
+        filepath = os.path.join("static", "uploads", "visitors", filename)
+        if not cv2.imwrite(filepath, crop, [cv2.IMWRITE_JPEG_QUALITY, 95]):
+            return None
+        new_url = f"/static/uploads/visitors/{filename}"
+        old_url = getattr(record, "avatar_url", None)
+        segs = self._load_visit_log(record)
+        if len(segs) == 1 and segs[0].get("in_img") in (None, old_url):
+            self._set_segment_image(record, "in_img", new_url, 0)
+        if old_url != new_url:
+            self._discard_replaced_snapshot(record, "avatar_url")
+        record.avatar_url = new_url
+        return new_url
 
     def _save_reentry_snapshot(self, record: PersonIdentity, crop: Optional[np.ndarray]) -> Optional[str]:
         """Write the crop taken at a re-entry; returns its URL. Kept per segment (purged by retention)."""
@@ -361,6 +412,22 @@ class VisitorService:
         except Exception:
             return None
 
+    @staticmethod
+    def _exit_photo_trusted(record: PersonIdentity) -> bool:
+        """Whether the latest exit photo can stand for this visitor: confirmed, or a Likely match nobody
+        flagged. Best guesses and exits marked Needs Review may show someone else."""
+        from app.services.exit_recheck_service import exit_level  # imports this module; avoid a cycle
+
+        if "Exit Match:" not in (record.notes or ""):
+            return True  # no match note to judge by (legacy rows); nothing says it is someone else
+        level = exit_level(record.notes)
+        if level == "confirmed":
+            return True
+        if level == "guess":
+            return False
+        notes = record.notes or ""
+        return "Needs Review" not in notes[notes.rfind("Exit Match:"):]
+
     def _duplicate_record_pair(
         self, rec_a: PersonIdentity, rec_b: PersonIdentity, crops: Dict[str, Optional[np.ndarray]]
     ) -> Optional[tuple]:
@@ -369,20 +436,36 @@ class VisitorService:
         Decided from the two ENTRY photos against each other: a full appearance match (no veto) at
         Re-ID >= EXIT_DUPLICATE_REID_MIN. Different look-alikes stay ambiguous. 2026-12-02 12:50: one man
         in a striped tee was VIS-2026-1041 (12:11, exit missed) and VIS-2026-1050 (12:46 re-entry).
+
+        The visit times must fit that story too: once the newer record exists, the person is tracked under
+        it, so the older record should not start new visits. If it re-entered after the newer one was
+        created, two people were coming and going at once. 2026-12-14 13:15: VIS-2026-1413 (12:18, printed
+        black tee) and VIS-2026-1408 (re-entered 12:22 and 13:12, black hoodie) scored 0.883 as one person,
+        so the exit went to 1413 although it scored lower (0.908 vs 0.927) and was 1408 walking out.
         """
         crop_a, crop_b = crops.get(rec_a.person_id), crops.get(rec_b.person_id)
         if crop_a is None or crop_b is None:
             return None
+        t_a, t_b = to_ist(rec_a.created_at), to_ist(rec_b.created_at)
+        if t_a is None or t_b is None:
+            return None
+        newer, older = (rec_a, rec_b) if t_a >= t_b else (rec_b, rec_a)
+        newer_created = max(t_a, t_b)
+        slack = float(getattr(settings, "EXIT_DUPLICATE_OVERLAP_SLACK_S", 60.0))
+        for seg in self._load_visit_log(older)[1:]:
+            try:
+                seg_in = datetime.fromisoformat(seg["in"]).astimezone(IST)
+            except Exception:
+                continue
+            if (seg_in - newer_created).total_seconds() > slack:
+                return None
         try:
             reid, _, _, same = self.body_embedder.verify_appearance(crop_a, crop_b)
         except Exception:
             return None
         if not same or reid < float(getattr(settings, "EXIT_DUPLICATE_REID_MIN", 0.86)):
             return None
-        t_a, t_b = to_ist(rec_a.created_at), to_ist(rec_b.created_at)
-        if t_a is None or t_b is None:
-            return None
-        return (rec_a, rec_b, float(reid)) if t_a >= t_b else (rec_b, rec_a, float(reid))
+        return (newer, older, float(reid))
 
     def _face_exit_clothing_veto(
         self,
@@ -518,8 +601,10 @@ class VisitorService:
         now_utc: datetime,
         similarity: float,
         crop: Optional[np.ndarray] = None,
+        note_extra: Optional[str] = None,
     ) -> VisitorDetectResponse:
-        """Resume a same-day visitor who left and came back: same ID, new entry segment."""
+        """Resume a same-day visitor who left and came back: same ID, new entry segment.
+        `note_extra` says how the re-entry was matched when no similarity score applies."""
         n_reentries = self._open_visit_segment(record, now_utc, self._save_reentry_snapshot(record, crop))
         record.exit_time = None
         record.last_seen_at = now_utc
@@ -537,6 +622,8 @@ class VisitorService:
             note += f" (Tracker #{req.tracker_id})"
         if similarity and similarity > 0:
             note += f" | Entry Match: {similarity*100:.1f}%"
+        if note_extra:
+            note += f" | {note_extra}"
         record.notes = append_note(record.notes, note)
         self.db.add(record)
         self.db.commit()
@@ -624,11 +711,18 @@ class VisitorService:
             segs = self._load_visit_log(cand)
             latest_exit = getattr(cand, "exit_avatar_url", None) or (
                 segs[-1].get("out_img") if departed and segs else None)
+            untrusted_exit = None
+            if latest_exit and not self._exit_photo_trusted(cand):
+                # A flagged or best-guess exit photo may be someone else; matching a re-entry to it carries
+                # the mistake forward. 2026-12-14 14:02: VIS-2026-1408's man re-entered and matched the
+                # 13:15 exit wrongly given to VIS-2026-1413 (flagged for review), at 88%.
+                untrusted_exit = latest_exit
+                latest_exit = None
             earlier = []  # earlier segment photos, most recent first
             for s in reversed(segs):
                 for k in ("out_img", "in_img"):
                     u = s.get(k)
-                    if u and u not in earlier and u not in (latest_exit, cand.avatar_url):
+                    if u and u not in earlier and u not in (latest_exit, untrusted_exit, cand.avatar_url):
                         earlier.append(u)
             refs = []  # (crop, emb, is_latest_exit)
             entry_crop = load(getattr(cand, "avatar_url", None))
@@ -710,6 +804,56 @@ class VisitorService:
                     best["cloth"], runner_up, ", via recent exit photo" if best["recent_exit"] else "",
                     f", same person as {', '.join(dup_ids)}" if dup_ids else "")
         return best["rec"], best["score"], was_open
+
+    def _match_same_track_reentry(self, req: VisitorDetectRequest, now_utc: datetime) -> Optional[PersonIdentity]:
+        """The visitor whose exit was on this same unbroken track moments ago (door bounce), or None.
+
+        Only when the edge vouches for the track (same_track_as_last_exit: it never lost the track between the
+        exit and this entry) and exactly one of today's departed visitors had their latest exit on this tracker
+        and camera within SAME_TRACK_REENTRY_WINDOW_S. That exit must be one we trust (not a best guess or
+        flagged for review), otherwise its mistake would carry into the next visit.
+        2026-12-14 15:15: VIS-2026-1472 left on #39 and came back on #39 5 s later with a phone over his face
+        (face 0.30, body 0.61 against his photos); without this he became VIS-2026-1474."""
+        if not getattr(req, "same_track_as_last_exit", False) or not req.tracker_id or req.is_entrance is False:
+            return None
+        window = float(getattr(settings, "SAME_TRACK_REENTRY_WINDOW_S", 60.0))
+        now_ist = to_ist(now_utc) or datetime.now(IST)
+        cands = (
+            self.db.query(PersonIdentity)
+            .filter(
+                PersonIdentity.is_expired.is_(False),
+                PersonIdentity.exit_time.isnot(None),
+                PersonIdentity.last_seen_at >= now_utc - timedelta(seconds=window + 3600),  # tz slack (SQLite)
+            )
+            .all()
+        )
+        hits = []
+        for cand in cands:
+            segs = self._load_visit_log(cand)
+            last = segs[-1] if segs else None
+            if not last or not last.get("out") or str(last.get("out_trk") or "") != str(req.tracker_id):
+                continue
+            if last.get("out_cam") and req.camera_name and last["out_cam"] != req.camera_name:
+                continue
+            try:
+                since_exit = (now_ist - datetime.fromisoformat(last["out"]).astimezone(IST)).total_seconds()
+            except Exception:
+                continue
+            if 0.0 <= since_exit <= window:
+                hits.append((cand, since_exit))
+        if len(hits) != 1:
+            if hits:
+                logger.info("Same-track re-entry on tracker #%s ambiguous (%s); using normal matching.",
+                            req.tracker_id, ", ".join(c.person_id for c, _ in hits))
+            return None
+        cand, since_exit = hits[0]
+        if not self._exit_photo_trusted(cand):
+            logger.info("Same-track re-entry on tracker #%s: %s's exit is not trusted; using normal matching.",
+                        req.tracker_id, cand.person_id)
+            return None
+        logger.info("Same-track re-entry: tracker #%s walked back in %.0f s after exiting as %s.",
+                    req.tracker_id, since_exit, cand.person_id)
+        return cand
 
     def _link_tracker_to_identity(
         self,
@@ -1105,7 +1249,8 @@ class VisitorService:
             self._save_visit_log(record, segs)
         record.exit_time = None
         record.last_seen_at = datetime.now(timezone.utc)
-        record.is_waiting = not bool(record.assigned_salesperson)
+        # Back to Inside; a floor camera will mark Waiting again if it sees them unattended.
+        record.is_waiting = False
         if getattr(record, "exit_avatar_url", None):
             old_f = os.path.join(".", record.exit_avatar_url.lstrip("/").split("?")[0])
             entry_f = os.path.join(".", record.avatar_url.lstrip("/").split("?")[0]) if record.avatar_url else None
@@ -1896,7 +2041,7 @@ class VisitorService:
             record.zone_entered = payload.current_zone
         if payload.exit_time:
             record.exit_time = payload.exit_time
-            self._close_visit_segment(record, now_utc)
+            self._close_visit_segment(record, now_utc, payload.tracker_id, getattr(payload, "camera_name", None))
             record.is_waiting = False
             # Persist the direct-path verification score so list_visitors can read it from notes
             # instead of re-running OSNet on both photos for every departed visitor on each poll.
@@ -1940,15 +2085,12 @@ class VisitorService:
                 crop_bytes = base64.b64decode(b64_str)
                 nparr = np.frombuffer(crop_bytes, np.uint8)
                 crop_img = cv2.imdecode(nparr, cv2.IMREAD_COLOR)
-                if crop_img is not None and crop_img.size > 0:
-                    os.makedirs("static/uploads/visitors", exist_ok=True)
-                    now_epoch = int(datetime.now(timezone.utc).timestamp())
-                    filename = f"{record.person_id}_{now_epoch}.jpg"
-                    self._discard_replaced_snapshot(record, "avatar_url")
-                    filepath = os.path.join("static", "uploads", "visitors", filename)
-                    cv2.imwrite(filepath, crop_img, [cv2.IMWRITE_JPEG_QUALITY, 95])
-                    record.avatar_url = f"/static/uploads/visitors/{filename}"
-                    logger.info("Saved snapshot for visitor %s on SLA breach / zone update to %s", record.person_id, filepath)
+                # SLA / zone snapshots come from any track later in the visit; they must not replace the
+                # entry photo (it is what exits and re-entries are matched against).
+                if (crop_img is not None and crop_img.size > 0
+                        and self._may_replace_entry_photo(record, getattr(payload, "tracker_id", None))):
+                    url = self._replace_entry_photo(record, crop_img)
+                    logger.info("Saved snapshot for visitor %s on zone update to %s", record.person_id, url)
             except Exception as e:
                 logger.error("Failed to write visitor SLA snapshot: %s", str(e))
 
@@ -2357,15 +2499,9 @@ class VisitorService:
             if getattr(req, "exit_time", None):
                 existing_rec.exit_time = req.exit_time
                 self._close_visit_segment(existing_rec, now_utc)
-            if face_img is not None and face_img.size > 0:
+            if face_img is not None and face_img.size > 0 and self._may_replace_entry_photo(existing_rec, req.tracker_id):
                 try:
-                    os.makedirs("static/uploads/visitors", exist_ok=True)
-                    now_epoch = int(datetime.now(timezone.utc).timestamp())
-                    filename = f"{existing_rec.person_id}_{now_epoch}.jpg"
-                    self._discard_replaced_snapshot(existing_rec, "avatar_url")
-                    filepath = os.path.join("static", "uploads", "visitors", filename)
-                    cv2.imwrite(filepath, face_img, [cv2.IMWRITE_JPEG_QUALITY, 95])
-                    existing_rec.avatar_url = f"/static/uploads/visitors/{filename}"
+                    self._replace_entry_photo(existing_rec, face_img)
                 except Exception as e:
                     logger.error("Failed to update visitor face snapshot: %s", str(e))
             if getattr(req, "appearance", None):
@@ -2487,6 +2623,12 @@ class VisitorService:
                     is_new=False,
                     message=f"Staff member {emp_name} recognized. Visitor registration suppressed.",
                 )
+
+        # 1b. Door bounce on one unbroken track: resume the visitor that track just walked out as. Runs before
+        # face/body Re-ID, which miss exactly these cases (face covered, half-body close-up at the door).
+        bounced = self._match_same_track_reentry(req, now_utc)
+        if bounced is not None:
+            return self._reopen_visit(bounced, req, now_utc, 0.0, face_img, note_extra="Same Track as Exit")
 
         # ---------------------------------------------------------------------
         # 2. Check Visitor Re-Identification (Across Cameras & Time)
@@ -2809,6 +2951,9 @@ class VisitorService:
             except Exception as e:
                 logger.error("Failed to write visitor body snapshot: %s", str(e))
         new_record.avatar_url = avatar_url
+        if avatar_url:
+            # Pin the first visit's photo in the log so it survives any later avatar change.
+            self._set_segment_image(new_record, "in_img", avatar_url, 0)
         new_record.visitor_type = "New"
         new_record.exit_time = None
 
@@ -2821,10 +2966,11 @@ class VisitorService:
         else:
             new_record.waiting_seconds = 0
 
+        # A new visitor starts as Inside; only a floor camera's zone updates mark them Waiting.
         if getattr(req, "is_waiting", None) is not None:
             new_record.is_waiting = req.is_waiting
         else:
-            new_record.is_waiting = True
+            new_record.is_waiting = False
 
         if getattr(req, "waiting_breach", None) is not None:
             new_record.waiting_breach = bool(req.waiting_breach or ((new_record.waiting_seconds or 0) >= 900))

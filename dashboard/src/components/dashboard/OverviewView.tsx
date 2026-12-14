@@ -7,8 +7,6 @@ import {
   ArrowUpRight,
   Camera,
   ChevronRight,
-  ClipboardCheck,
-  Clock,
   Info,
   LayoutDashboard,
   Tags,
@@ -224,57 +222,12 @@ export const OverviewView: React.FC<OverviewViewProps> = ({ onNavigateTab, onTag
   const shownHour = activeHour ?? (chart.peakIndex >= 0 ? chart.peakIndex : null);
   const shownSlot = shownHour != null ? chart.data[shownHour] : null;
 
-  type Attention = {
-    key: string; tone: 'red' | 'amber' | 'blue'; icon: React.ElementType;
-    count: number; title: string; detail: string; action: string; onClick: () => void;
-  };
-  const longestWait = metrics.currentlyWaitingVisitors[0]?.waitingFormatted;
-  const attention = [
-    metrics.unattendedWaitingCount > 0 && {
-      key: 'waiting',
-      tone: metrics.activeBreachCount > 0 ? 'red' : 'amber',
-      icon: Clock,
-      count: metrics.unattendedWaitingCount,
-      title: metrics.unattendedWaitingCount === 1 ? 'visitor waiting for staff' : 'visitors waiting for staff',
-      detail: metrics.activeBreachCount > 0
-        ? `${metrics.activeBreachCount} over ${slaMinutes} min. Longest ${longestWait}.`
-        : `Longest wait so far ${longestWait}.`,
-      action: 'Send someone',
-      onClick: () => onNavigateTab('visitors'),
-    },
-    metrics.untaggedCount > 0 && {
-      key: 'untagged',
-      tone: 'blue',
-      icon: Tags,
-      count: metrics.untaggedCount,
-      title: metrics.untaggedCount === 1 ? 'visit without a purpose' : 'visits without a purpose',
-      detail: `Only ${metrics.conversion.taggingCoveragePct}% tagged ${periodText}, so reports are incomplete.`,
-      action: 'Tag visits',
-      onClick: () => onNavigateTab('visit-purpose'),
-    },
-    metrics.conversion.outcomeMissing > 0 && {
-      key: 'outcome',
-      tone: 'blue',
-      icon: ClipboardCheck,
-      count: metrics.conversion.outcomeMissing,
-      title: metrics.conversion.outcomeMissing === 1 ? 'sales visit without an outcome' : 'sales visits without an outcome',
-      detail: 'Mark each as booked, follow-up or not interested.',
-      action: 'Add outcomes',
-      onClick: () => onNavigateTab('visitors'),
-    },
-  ].filter(Boolean) as Attention[];
-
-  const toneStyle = {
-    red: { edge: 'before:bg-red-600', icon: 'bg-red-50 text-red-700', count: 'text-red-700' },
-    amber: { edge: 'before:bg-amber-500', icon: 'bg-amber-50 text-amber-700', count: 'text-amber-700' },
-    blue: { edge: 'before:bg-blue-600', icon: 'bg-blue-50 text-blue-700', count: 'text-slate-900' },
-  };
-
   const kpis: {
-    label: string; value: string; note: React.ReactNode; info: string;
+    label: string; value: string; note: React.ReactNode; info: string; tab?: ActiveTab; linkLabel?: string;
   }[] = [
     {
       label: 'Visitors',
+      tab: 'visitors', linkLabel: 'Open visitors list',
       value: String(metrics.totalVisitors),
       info: 'People who crossed the entry line and were counted as visitors. Staff are excluded.',
       note: isToday ? (
@@ -288,6 +241,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({ onNavigateTab, onTag
     },
     {
       label: 'Inside now',
+      tab: 'visitors', linkLabel: 'Open visitors list',
       value: String(insideNow),
       info: 'Visitors who came in today and have not been seen leaving yet.',
       note: <span className="text-slate-500">{metrics.virtualLineCrossings} entry-line crossings today</span>,
@@ -310,6 +264,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({ onNavigateTab, onTag
     },
     {
       label: 'Bookings',
+      tab: 'visit-purpose', linkLabel: 'Open visit purpose',
       value: String(metrics.conversion.booked),
       info: 'Sales visits marked Booked. The rate is out of sales visits only (test ride, enquiry and similar); service, spares and delivery visits are not counted.',
       note: (
@@ -340,45 +295,6 @@ export const OverviewView: React.FC<OverviewViewProps> = ({ onNavigateTab, onTag
         </div>
       </div>
 
-      {/* Needs attention: only what staff can act on right now */}
-      {attention.length > 0 && (
-        <section aria-labelledby="attention-heading">
-          <h2 id="attention-heading" className="text-sm font-semibold text-slate-900 mb-2 flex items-center gap-2">
-            Needs attention
-            <span className="text-xs font-semibold tabular-nums px-1.5 py-0.5 rounded-md bg-slate-200 text-slate-700">{attention.length}</span>
-          </h2>
-          <div className={`grid grid-cols-1 gap-3 ${attention.length > 1 ? 'md:grid-cols-2' : ''} ${attention.length > 2 ? 'xl:grid-cols-3' : ''}`}>
-            {attention.map((a) => {
-              const t = toneStyle[a.tone];
-              const Icon = a.icon;
-              return (
-                <button
-                  key={a.key}
-                  type="button"
-                  onClick={a.onClick}
-                  className={`group relative overflow-hidden text-left bg-white rounded-xl border border-slate-200 pl-5 pr-4 py-3.5 flex items-center gap-3.5 transition-[border-color,background-color,box-shadow] duration-200 ease-out hover:border-blue-400 hover:bg-blue-50/50 hover:shadow-[0_2px_12px_-4px_rgba(37,99,235,0.25)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 before:absolute before:left-0 before:inset-y-0 before:w-1 ${t.edge}`}
-                >
-                  <span className={`w-10 h-10 rounded-lg flex items-center justify-center shrink-0 ${t.icon}`}>
-                    <Icon className="w-5 h-5" />
-                  </span>
-                  <span className="min-w-0 flex-1">
-                    <span className="flex items-baseline gap-1.5">
-                      <span className={`text-2xl font-bold font-['Outfit'] tabular-nums leading-none ${t.count}`}>{a.count}</span>
-                      <span className="text-sm font-medium text-slate-800 truncate">{a.title}</span>
-                    </span>
-                    <span className="block text-xs text-slate-500 mt-1 truncate">{a.detail}</span>
-                  </span>
-                  <span className="shrink-0 inline-flex items-center gap-0.5 text-sm font-medium text-blue-700">
-                    <span className="hidden sm:inline">{a.action}</span>
-                    <ChevronRight className="w-4 h-4 transition-transform duration-200 ease-out group-hover:translate-x-0.5" />
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-        </section>
-      )}
-
       {/* KPI strip */}
       <div className="grid grid-cols-2 lg:grid-cols-5 gap-px bg-slate-200 rounded-xl border border-slate-200 overflow-hidden">
         {kpis.map((k, i) => {
@@ -386,7 +302,9 @@ export const OverviewView: React.FC<OverviewViewProps> = ({ onNavigateTab, onTag
             <>
               <span className="flex items-center gap-1 text-xs font-medium text-slate-500">
                 {k.label}
-                <InfoTip text={k.info} alignRight={i >= 3} />
+                <span onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
+                  <InfoTip text={k.info} alignRight={i >= 3} />
+                </span>
               </span>
               <span className="block text-[28px] leading-tight font-bold font-['Outfit'] text-slate-900 tabular-nums mt-1 transition-colors duration-200 ease-out group-hover/kpi:text-blue-700">
                 {k.value}
@@ -394,9 +312,32 @@ export const OverviewView: React.FC<OverviewViewProps> = ({ onNavigateTab, onTag
               <span className="block text-xs mt-1 tabular-nums">{k.note}</span>
             </>
           );
+          const span = i === kpis.length - 1 ? 'col-span-2 lg:col-span-1' : '';
+          const tab = k.tab;
+          if (!tab) {
+            return (
+              <div key={k.label} className={`bg-white px-4 py-3.5 min-w-0 ${span}`}>
+                {Body}
+              </div>
+            );
+          }
+          // A div with role="button" rather than a <button>, because the InfoTip inside is itself a button.
           return (
-            <div key={k.label} className={`group/kpi bg-white px-4 py-3.5 min-w-0 transition-colors duration-200 ease-out hover:bg-blue-50/70 ${i === kpis.length - 1 ? 'col-span-2 lg:col-span-1' : ''}`}>
+            <div
+              key={k.label}
+              role="button"
+              tabIndex={0}
+              aria-label={`${k.label}: ${k.value}. ${k.linkLabel}`}
+              title={k.linkLabel}
+              onClick={() => onNavigateTab(tab)}
+              onKeyDown={(e) => {
+                if (e.target !== e.currentTarget) return;
+                if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onNavigateTab(tab); }
+              }}
+              className={`group/kpi relative bg-white px-4 py-3.5 min-w-0 cursor-pointer transition-colors duration-200 ease-out hover:bg-blue-50/70 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-blue-600 ${span}`}
+            >
               {Body}
+              <ChevronRight aria-hidden className="absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-blue-600 opacity-0 transition-opacity duration-200 group-hover/kpi:opacity-100 group-focus-visible/kpi:opacity-100" />
             </div>
           );
         })}

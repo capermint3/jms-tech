@@ -141,11 +141,17 @@ class VisitorDetectRequest(BaseModel):
     waiting_seconds: Optional[int] = Field(None, description="Accumulated unattended waiting time in seconds")
     is_waiting: Optional[bool] = Field(None, description="Whether visitor is currently waiting unattended")
     waiting_breach: Optional[bool] = Field(None, description="Whether waiting time exceeded cutoff (15 mins)")
+    same_track_as_last_exit: Optional[bool] = Field(
+        None,
+        description="Edge: this entry is the same unbroken track that crossed out moments ago; resume the visitor "
+                    "that exit was given to",
+    )
 
 
 class VisitorZoneUpdateRequest(BaseModel):
     person_id: Optional[str] = None
     tracker_id: Optional[str] = None
+    camera_name: Optional[str] = Field(None, description="Edge camera that sent this update (tracker numbers are per camera)")
     current_zone: Optional[str] = None
     zone_dwell: Optional[Dict[str, str]] = None
     exit_time: Optional[str] = None
