@@ -291,6 +291,13 @@ export const Navbar: React.FC<NavbarProps> = ({ onToggleMobileSidebar, onOpenQui
                   <LogOut className="w-4 h-4" />
                   <span>Sign Out</span>
                 </button>
+
+                <div
+                  className="mt-2 pt-2 border-t border-slate-100 px-2 text-[11px] text-black font-semibold font-mono"
+                  title={`Built ${new Date(__BUILD_TIME__).toLocaleString()}`}
+                >
+                  v{__APP_VERSION__} · {__GIT_SHA__} · {new Date(__BUILD_TIME__).toLocaleDateString()}
+                </div>
               </div>
             )}
           </div>
