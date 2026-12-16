@@ -70,7 +70,8 @@ const DashboardContent: React.FC = () => {
   }
 
   return (
-    <div className="min-h-screen bg-slate-50 flex flex-col lg:flex-row text-slate-800">
+    <ShowroomProvider>
+      <div className="min-h-screen bg-slate-50 flex flex-col lg:flex-row text-slate-800">
       {/* Sidebar Navigation */}
       <Sidebar
         activeTab={activeTab}
@@ -135,7 +136,8 @@ const DashboardContent: React.FC = () => {
         isOpen={isQuickAddOpen}
         onClose={() => setIsQuickAddOpen(false)}
       />
-    </div>
+      </div>
+    </ShowroomProvider>
   );
 };
 
@@ -143,11 +145,9 @@ export function App() {
   return (
     <ErrorBoundary>
       <AuthProvider>
-        <ShowroomProvider>
-          <ConfirmDialogProvider>
-            <DashboardContent />
-          </ConfirmDialogProvider>
-        </ShowroomProvider>
+        <ConfirmDialogProvider>
+          <DashboardContent />
+        </ConfirmDialogProvider>
       </AuthProvider>
     </ErrorBoundary>
   );
