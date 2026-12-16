@@ -1,7 +1,10 @@
 import React, { useState, useMemo, useCallback } from 'react';
 import { useShowroom } from '../../context/ShowroomContext';
+import { useConfirmDialog } from '../common/ConfirmDialog';
 import { useAuth } from '../../context/AuthContext';
 import { PageTitle } from '../layout/PageTitle';
+import { PeriodPicker, usePeriodFilter } from '../layout/PeriodPicker';
+import { HeaderActions } from '../layout/HeaderActions';
 import { AttendanceRecord, AttendanceStatus, Employee } from '../../types';
 import {
   UserCheck,
@@ -54,12 +57,13 @@ export const AttendanceView: React.FC = () => {
     departments: configuredDepartments,
     storeHours,
   } = useShowroom();
+  const { confirm, alert } = useConfirmDialog();
 
   const [activeView, setActiveView] = useState<'attendance' | 'directory'>('attendance');
   const [searchQuery, setSearchQuery] = useState('');
   const [departmentFilter, setDepartmentFilter] = useState('all');
   const [statusFilter, setStatusFilter] = useState('all');
-  const [dateFilter, setDateFilter] = useState('');
+  const { dateFilter, setDateFilter, customDateRange, setCustomDateRange } = usePeriodFilter();
   const [selectedDateAttendance, setSelectedDateAttendance] = useState<AttendanceRecord[] | null>(null);
   const [isLoadingDateAttendance, setIsLoadingDateAttendance] = useState(false);
   const [dirSearch, setDirSearch] = useState('');
@@ -88,30 +92,48 @@ export const AttendanceView: React.FC = () => {
 
   const isOwner = user?.role === 'owner';
 
-  const refreshSelectedDate = React.useCallback(async (targetDate: string) => {
-    if (!targetDate) {
+  const istDateStr = (offsetDays = 0) => {
+    const d = new Date();
+    if (offsetDays !== 0) d.setDate(d.getDate() + offsetDays);
+    return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(d);
+  };
+
+  const refreshSelectedDate = React.useCallback(async () => {
+    if (dateFilter === 'today') {
       setSelectedDateAttendance(null);
       return;
     }
     setIsLoadingDateAttendance(true);
     try {
-      const rows = await fetchAttendanceForRange({ date: targetDate });
+      const todayStr = istDateStr(0);
+      let rows: AttendanceRecord[] = [];
+      if (dateFilter === 'yesterday') {
+        rows = await fetchAttendanceForRange({ date: istDateStr(-1) });
+      } else if (dateFilter === 'last7' || dateFilter === 'last30') {
+        rows = await fetchAttendanceForRange({
+          startDate: istDateStr(dateFilter === 'last7' ? -6 : -29),
+          endDate: todayStr,
+        });
+      } else if (dateFilter === 'custom') {
+        if (customDateRange.start && customDateRange.end) {
+          rows = await fetchAttendanceForRange({
+            startDate: customDateRange.start,
+            endDate: customDateRange.end,
+          });
+        }
+      }
       setSelectedDateAttendance(rows);
     } finally {
       setIsLoadingDateAttendance(false);
     }
-  }, [fetchAttendanceForRange]);
+  }, [dateFilter, customDateRange.start, customDateRange.end, fetchAttendanceForRange]);
 
   React.useEffect(() => {
-    if (!dateFilter) {
-      setSelectedDateAttendance(null);
-      return;
-    }
-    refreshSelectedDate(dateFilter);
-  }, [dateFilter, refreshSelectedDate]);
+    refreshSelectedDate();
+  }, [refreshSelectedDate]);
 
   const activeAttendance = useMemo(
-    () => (dateFilter ? (selectedDateAttendance ?? []) : attendance),
+    () => (dateFilter === 'today' ? attendance : (selectedDateAttendance ?? [])),
     [dateFilter, selectedDateAttendance, attendance],
   );
 
@@ -165,21 +187,20 @@ export const AttendanceView: React.FC = () => {
       } else if (statusFilter !== 'all' && a.status !== statusFilter) {
         return false;
       }
-      if (dateFilter && (!a.date || !a.date.startsWith(dateFilter))) return false;
       return true;
     });
-  }, [activeAttendance, searchQuery, departmentFilter, statusFilter, dateFilter]);
+  }, [activeAttendance, searchQuery, departmentFilter, statusFilter]);
 
   const hasActiveFilters = Boolean(
-    searchQuery.trim() || departmentFilter !== 'all' || statusFilter !== 'all' || dateFilter,
+    searchQuery.trim() || departmentFilter !== 'all' || statusFilter !== 'all' || dateFilter !== 'today',
   );
 
   const resetFilters = useCallback(() => {
     setSearchQuery('');
     setDepartmentFilter('all');
     setStatusFilter('all');
-    setDateFilter('');
-  }, []);
+    setDateFilter('today');
+  }, [setDateFilter]);
 
   const entryReviewCount = useMemo(
     () => activeAttendance.filter((a) => a.status === 'Entry Not Captured').length,
@@ -262,14 +283,26 @@ export const AttendanceView: React.FC = () => {
   };
 
   const handleRejectEntry = async (rec: AttendanceRecord) => {
-    if (!window.confirm(`Mark ${rec.employeeName} as Absent today? Camera sightings won't flag this day again.`)) {
-      return;
-    }
+    const ok = await confirm({
+      title: 'Mark Employee Absent?',
+      message: `Mark ${rec.employeeName} as Absent today? Camera sightings won't flag this day again.`,
+      confirmLabel: 'Mark Absent',
+      cancelLabel: 'Cancel',
+      tone: 'danger',
+    });
+    if (!ok) return;
     setReviewingId(rec.id);
     try {
       const result = await reviewEntry(rec.id, 'REJECT');
-      if (!result.ok) window.alert(result.error || 'Could not save the review. Please try again.');
-      else if (dateFilter) await refreshSelectedDate(dateFilter);
+      if (!result.ok) {
+        await alert({
+          title: 'Could Not Save Review',
+          message: result.error || 'Could not save the review. Please try again.',
+          tone: 'danger',
+        });
+      } else if (dateFilter !== 'today') {
+        await refreshSelectedDate();
+      }
     } finally {
       setReviewingId(null);
     }
@@ -322,7 +355,7 @@ export const AttendanceView: React.FC = () => {
       const result = await reviewEntry(rec.id, 'CONFIRM', checkInIso);
       if (result.ok) {
         setConfirmingRecord(null);
-        if (dateFilter) await refreshSelectedDate(dateFilter);
+        if (dateFilter !== 'today') await refreshSelectedDate();
       } else {
         setConfirmError(result.error || 'Could not save the review. Please try again.');
       }
@@ -369,7 +402,7 @@ export const AttendanceView: React.FC = () => {
       );
       if (result.ok) {
         setEditingRecord(null);
-        if (dateFilter) await refreshSelectedDate(dateFilter);
+        if (dateFilter !== 'today') await refreshSelectedDate();
       } else {
         setEditError(result.error || 'Could not save attendance override.');
       }
@@ -379,14 +412,10 @@ export const AttendanceView: React.FC = () => {
   };
 
   return (
-    <div className="space-y-5 pb-12 relative">
+    <div className="space-y-3 pb-6 relative">
       {/* Header */}
       <div className="page-header flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <PageTitle
-          icon={UserCheck}
-          title="Attendance"
-          subtitle={`${metrics.employeesOnDuty} of ${metrics.employeesTotal} staff on duty today`}
-        />
+        <PageTitle icon={UserCheck} title="Attendance" />
 
         <div className="flex flex-wrap items-center gap-2 shrink-0">
           <button
@@ -400,12 +429,14 @@ export const AttendanceView: React.FC = () => {
 
           <button
             type="button"
-            onClick={exportAttendanceCSV}
+            onClick={() => exportAttendanceCSV()}
             className="px-3 py-2 bg-white hover:bg-blue-50 text-slate-700 border border-slate-200 hover:border-blue-400 rounded-xl text-xs font-semibold shadow-2xs flex items-center gap-1.5 transition"
           >
             <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-600" />
             <span>Export CSV</span>
           </button>
+
+          <HeaderActions className="hidden lg:flex" />
         </div>
       </div>
 
@@ -791,31 +822,15 @@ export const AttendanceView: React.FC = () => {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          {/* Calendar Date Filter */}
-          <div className="flex items-center gap-1.5 px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl focus-within:border-blue-600 focus-within:ring-2 focus-within:ring-blue-100 font-semibold text-slate-700 shadow-2xs transition">
-            <Calendar className="w-3.5 h-3.5 text-slate-500 shrink-0" />
-            <input
-              type="date"
-              value={dateFilter}
-              onChange={(e) => setDateFilter(e.target.value)}
-              className="bg-transparent text-xs font-semibold text-slate-700 outline-none cursor-pointer"
-              title="Filter attendance by date"
-              aria-label="Filter attendance by date"
-            />
-            {isLoadingDateAttendance && (
-              <span className="text-[10px] text-blue-600 font-medium">Loading...</span>
-            )}
-            {dateFilter && (
-              <button
-                type="button"
-                onClick={() => setDateFilter('')}
-                className="p-0.5 text-slate-400 hover:text-blue-700 rounded-full hover:bg-blue-100 transition"
-                title="Clear date filter"
-              >
-                <X className="w-3 h-3" />
-              </button>
-            )}
-          </div>
+          <PeriodPicker
+            dateFilter={dateFilter}
+            setDateFilter={setDateFilter}
+            customDateRange={customDateRange}
+            setCustomDateRange={setCustomDateRange}
+          />
+          {isLoadingDateAttendance && (
+            <span className="text-xs text-blue-600 font-medium">Loading...</span>
+          )}
 
           <select
             value={departmentFilter}
@@ -1617,8 +1632,11 @@ export const AttendanceView: React.FC = () => {
                 </button>
                 <button
                   type="submit"
-                  disabled={isSavingEdit}
-                  className="flex-1 py-2 bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white font-semibold rounded-xl text-xs shadow-md shadow-blue-600/20"
+                  disabled={
+                    isSavingEdit ||
+                    (editStatus !== 'Absent' && editStatus !== 'On Leave' && !editCheckIn.trim())
+                  }
+                  className="flex-1 py-2 bg-blue-600 hover:bg-blue-700 disabled:opacity-60 disabled:cursor-not-allowed text-white font-semibold rounded-xl text-xs shadow-md shadow-blue-600/20"
                 >
                   {isSavingEdit ? 'Saving...' : 'Save Override'}
                 </button>

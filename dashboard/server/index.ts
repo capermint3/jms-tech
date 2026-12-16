@@ -274,6 +274,63 @@ app.post(['/api/auth/reset-password', '/auth/reset-password'], async (req, res) 
   }
 });
 
+// Change Password - Verify current password and update to a new password
+app.post(['/api/auth/change-password', '/auth/change-password'], async (req, res) => {
+  const { email, currentPassword, newPassword } = req.body;
+
+  if (!email || !currentPassword || !newPassword) {
+    return res.status(400).json({
+      success: false,
+      error: 'Email, current password, and new password are required.',
+    });
+  }
+
+  if (typeof newPassword !== 'string' || newPassword.length < 8) {
+    return res.status(400).json({
+      success: false,
+      error: 'New password must be at least 8 characters long.',
+    });
+  }
+
+  if (currentPassword === newPassword) {
+    return res.status(400).json({
+      success: false,
+      error: 'New password must be different from your current password.',
+    });
+  }
+
+  const trimmedEmail = String(email).trim().toLowerCase();
+
+  try {
+    const result = await pool.query('SELECT id, password_hash FROM admins WHERE LOWER(email) = $1', [trimmedEmail]);
+
+    if (result.rows.length === 0) {
+      return res.status(404).json({
+        success: false,
+        error: 'Administrator account not found.',
+      });
+    }
+
+    const admin = result.rows[0];
+    const isCurrentValid = await bcrypt.compare(currentPassword, admin.password_hash);
+
+    if (!isCurrentValid) {
+      return res.status(401).json({
+        success: false,
+        error: 'Current password is incorrect.',
+      });
+    }
+
+    const hashedPassword = await bcrypt.hash(newPassword, 10);
+    await pool.query('UPDATE admins SET password_hash = $1 WHERE id = $2', [hashedPassword, admin.id]);
+
+    return res.json({ success: true, message: 'Admin password updated successfully.' });
+  } catch (err) {
+    console.error('[Auth] Change password error:', err);
+    return res.status(500).json({ success: false, error: 'Failed to update password.' });
+  }
+});
+
 // Start server locally when not running in Vercel Serverless environment
 if (!process.env.VERCEL) {
   app.listen(PORT, () => {

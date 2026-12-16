@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useAuth } from '../../context/AuthContext';
 import { validateEmail, validatePassword } from '../../utils/security';
 import {
@@ -10,17 +10,30 @@ import {
   AlertCircle,
   ArrowRight,
   CheckCircle2,
+  X,
 } from 'lucide-react';
 
 export const AuthPage: React.FC = () => {
-  const { login, isLoading } = useAuth();
+  const { login } = useAuth();
 
   // Sign In fields
   const [signInEmail, setSignInEmail] = useState('');
   const [signInPassword, setSignInPassword] = useState('');
   const [showSignInPassword, setShowSignInPassword] = useState(false);
   const [rememberMe, setRememberMe] = useState(true);
+  const [inputsUnlocked, setInputsUnlocked] = useState(false);
   const [signInError, setSignInError] = useState<string | null>(null);
+  const [errorPopup, setErrorPopup] = useState<string | null>(null);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+
+  useEffect(() => {
+    if (!errorPopup) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setErrorPopup(null);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [errorPopup]);
 
   // Forgot Password modal
   const [showForgotModal, setShowForgotModal] = useState(false);
@@ -41,7 +54,7 @@ export const AuthPage: React.FC = () => {
       return;
     }
     if (!validateEmail(signInEmail)) {
-      setSignInError('Please enter a valid email format (e.g. automuskagent@gmail.com).');
+      setSignInError('Please enter a valid email format (e.g. admin@example.com).');
       return;
     }
     if (!signInPassword) {
@@ -49,9 +62,18 @@ export const AuthPage: React.FC = () => {
       return;
     }
 
-    const res = await login(signInEmail, signInPassword, rememberMe);
-    if (!res.success) {
-      setSignInError(res.error || 'Authentication failed. Please verify credentials.');
+    setIsSubmitting(true);
+    try {
+      const res = await login(signInEmail, signInPassword, rememberMe);
+      if (!res.success) {
+        const msg =
+          res.error ||
+          'Incorrect email or password. Please verify your credentials and try again.';
+        setSignInError(msg);
+        setErrorPopup(msg);
+      }
+    } finally {
+      setIsSubmitting(false);
     }
   };
 
@@ -211,7 +233,7 @@ export const AuthPage: React.FC = () => {
           </div>
 
           {/* ==================== ADMIN SIGN IN ==================== */}
-          <form onSubmit={handleSignIn} className="space-y-4">
+          <form onSubmit={handleSignIn} autoComplete="off" className="space-y-4">
               <div>
                 <h3 className="text-xl font-bold text-slate-900 font-['Outfit']">Admin Portal</h3>
                 <p className="text-xs text-slate-500 mt-0.5">
@@ -235,9 +257,14 @@ export const AuthPage: React.FC = () => {
                   </div>
                   <input
                     type="email"
+                    name="admin-email"
+                    autoComplete="off"
+                    readOnly={!inputsUnlocked}
+                    onFocus={() => setInputsUnlocked(true)}
+                    onPointerDown={() => setInputsUnlocked(true)}
                     value={signInEmail}
                     onChange={(e) => setSignInEmail(e.target.value)}
-                    placeholder="automuskagent@gmail.com"
+                    placeholder="Enter your email"
                     className="w-full pl-9 pr-3 py-2.5 text-sm bg-slate-50 border border-slate-300 hover:border-slate-400 rounded-xl focus:bg-white focus:border-blue-600 focus:ring-2 focus:ring-blue-100 outline-none transition"
                   />
                 </div>
@@ -266,12 +293,17 @@ export const AuthPage: React.FC = () => {
                   </div>
                   <input
                     type={showSignInPassword ? 'text' : 'password'}
+                    name="admin-password"
+                    autoComplete="new-password"
+                    readOnly={!inputsUnlocked}
+                    onFocus={() => setInputsUnlocked(true)}
+                    onPointerDown={() => setInputsUnlocked(true)}
                     value={signInPassword}
                     onChange={(e) => {
                       setSignInPassword(e.target.value);
                       if (signInError) setSignInError(null);
                     }}
-                    placeholder="Enter admin password"
+                    placeholder="Enter your password"
                     className={`w-full pl-9 pr-10 py-2.5 text-sm rounded-xl outline-none transition ${
                       signInError
                         ? 'bg-red-50/40 border-2 border-red-400 focus:border-red-500 shadow-2xs'
@@ -305,10 +337,10 @@ export const AuthPage: React.FC = () => {
               {/* Submit Button with improved border */}
               <button
                 type="submit"
-                disabled={isLoading}
-                className="w-full py-2.5 px-4 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-sm font-semibold border-2 border-blue-700 shadow-md shadow-blue-500/25 hover:shadow-lg hover:shadow-blue-500/30 active:scale-[0.99] flex items-center justify-center gap-2 transition disabled:opacity-50"
+                disabled={isSubmitting || !signInEmail.trim() || !signInPassword}
+                className="w-full py-2.5 px-4 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-sm font-semibold border-2 border-blue-700 shadow-md shadow-blue-500/25 hover:shadow-lg hover:shadow-blue-500/30 active:scale-[0.99] flex items-center justify-center gap-2 transition disabled:opacity-50 disabled:cursor-not-allowed"
               >
-                {isLoading ? (
+                {isSubmitting ? (
                   <span className="inline-block w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
                 ) : (
                   <>
@@ -320,6 +352,64 @@ export const AuthPage: React.FC = () => {
             </form>
         </div>
       </div>
+
+      {/* Auth Error Popup Modal */}
+      {errorPopup && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="auth-error-title"
+          className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 z-50 animate-fadeIn"
+          onClick={() => setErrorPopup(null)}
+        >
+          <div
+            className="bg-white rounded-2xl max-w-sm w-full p-6 shadow-2xl border border-slate-200 relative"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <button
+              type="button"
+              onClick={() => setErrorPopup(null)}
+              aria-label="Close error dialog"
+              className="absolute top-4 right-4 p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition"
+            >
+              <X className="w-4 h-4" />
+            </button>
+
+            <div className="flex items-start gap-3.5">
+              <div className="w-10 h-10 rounded-xl bg-red-50 border border-red-200 text-red-600 flex items-center justify-center shrink-0">
+                <AlertCircle className="w-5 h-5" />
+              </div>
+              <div className="min-w-0 pr-5">
+                <h4 id="auth-error-title" className="text-base font-bold text-slate-900 font-['Outfit']">
+                  Authentication Failed
+                </h4>
+                <p className="text-xs text-slate-600 mt-1 leading-relaxed">{errorPopup}</p>
+              </div>
+            </div>
+
+            <div className="mt-5 flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setErrorPopup(null);
+                  setForgotEmail(signInEmail);
+                  setShowForgotModal(true);
+                }}
+                className="px-3.5 py-2 text-xs font-semibold text-blue-600 hover:text-blue-700 hover:bg-blue-50 rounded-xl transition"
+              >
+                Forgot password?
+              </button>
+              <button
+                type="button"
+                onClick={() => setErrorPopup(null)}
+                className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-semibold border border-blue-700 shadow-xs transition"
+              >
+                Try again
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Forgot Password Modal */}
       {showForgotModal && (
@@ -400,8 +490,8 @@ export const AuthPage: React.FC = () => {
                   </button>
                   <button
                     type="submit"
-                    disabled={forgotLoading}
-                    className="flex-1 py-2 bg-blue-600 hover:bg-blue-700 text-white font-semibold rounded-xl text-xs border border-blue-700 shadow-xs transition disabled:opacity-50"
+                    disabled={forgotLoading || !resetCode.trim() || !newPassword || !confirmNewPassword}
+                    className="flex-1 py-2 bg-blue-600 hover:bg-blue-700 text-white font-semibold rounded-xl text-xs border border-blue-700 shadow-xs transition disabled:opacity-50 disabled:cursor-not-allowed"
                   >
                     {forgotLoading ? 'Updating...' : 'Reset Password'}
                   </button>
@@ -413,7 +503,7 @@ export const AuthPage: React.FC = () => {
                   type="email"
                   value={forgotEmail}
                   onChange={(e) => setForgotEmail(e.target.value)}
-                  placeholder="automuskagent@gmail.com"
+                  placeholder="Enter your email"
                   className="w-full px-3 py-2 text-sm border border-slate-300 rounded-xl focus:border-blue-600 outline-none"
                 />
                 <div className="flex gap-2">
@@ -426,8 +516,8 @@ export const AuthPage: React.FC = () => {
                   </button>
                   <button
                     type="submit"
-                    disabled={forgotLoading}
-                    className="flex-1 py-2 bg-blue-600 hover:bg-blue-700 text-white font-semibold rounded-xl text-xs border border-blue-700 shadow-xs transition disabled:opacity-50"
+                    disabled={forgotLoading || !forgotEmail.trim()}
+                    className="flex-1 py-2 bg-blue-600 hover:bg-blue-700 text-white font-semibold rounded-xl text-xs border border-blue-700 shadow-xs transition disabled:opacity-50 disabled:cursor-not-allowed"
                   >
                     {forgotLoading ? 'Sending...' : 'Send Reset Code'}
                   </button>

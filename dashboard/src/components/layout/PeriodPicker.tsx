@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { Calendar } from 'lucide-react';
 import { useShowroom } from '../../context/ShowroomContext';
 import type { DateFilterOption } from '../../types';
@@ -7,14 +8,66 @@ const TABS: { value: DateFilterOption; label: string }[] = [
   { value: 'today', label: 'Today' },
   { value: 'yesterday', label: 'Yesterday' },
   { value: 'last7', label: '7 days' },
-  { value: 'last30', label: '30 days' },
 ];
 
 const istToday = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date());
 
-/** Shared period selector (Today | Yesterday | 7 days | 30 days | Custom) bound to the showroom date filter. */
-export const PeriodPicker: React.FC<{ onChange?: () => void }> = ({ onChange }) => {
-  const { dateFilter, setDateFilter, customDateRange, setCustomDateRange } = useShowroom();
+const VALID_FILTERS: DateFilterOption[] = ['today', 'yesterday', 'last7', 'custom'];
+
+export function usePeriodFilter() {
+  const { ensureVisitorHistoryFrom } = useShowroom();
+  const [searchParams] = useSearchParams();
+
+  const urlFilterParam = searchParams.get('filter');
+  const urlFilter: DateFilterOption =
+    urlFilterParam && VALID_FILTERS.includes(urlFilterParam as DateFilterOption)
+      ? (urlFilterParam as DateFilterOption)
+      : 'today';
+  const urlFrom = searchParams.get('from');
+  const urlTo = searchParams.get('to');
+
+  const [dateFilter, setDateFilter] = useState<DateFilterOption>(urlFilter);
+  const [customDateRange, setCustomDateRange] = useState(() => {
+    if (urlFilter === 'custom' && (urlFrom || urlTo)) {
+      return { start: urlFrom || '', end: urlTo || '' };
+    }
+    return { start: '', end: '' };
+  });
+
+  useEffect(() => {
+    setDateFilter(urlFilter);
+    if (urlFilter === 'custom' && (urlFrom || urlTo)) {
+      setCustomDateRange({ start: urlFrom || '', end: urlTo || '' });
+    } else if (urlFilter !== 'custom') {
+      setCustomDateRange({ start: '', end: '' });
+    }
+  }, [urlFilter, urlFrom, urlTo]);
+
+  useEffect(() => {
+    if (dateFilter === 'custom' && customDateRange.start && customDateRange.end) {
+      ensureVisitorHistoryFrom(customDateRange.start);
+    }
+  }, [dateFilter, customDateRange.start, customDateRange.end, ensureVisitorHistoryFrom]);
+
+  return { dateFilter, setDateFilter, customDateRange, setCustomDateRange };
+}
+
+interface PeriodPickerProps {
+  dateFilter: DateFilterOption;
+  setDateFilter: (filter: DateFilterOption) => void;
+  customDateRange: { start: string; end: string };
+  setCustomDateRange: (range: { start: string; end: string }) => void;
+  onChange?: () => void;
+}
+
+/** Local period selector (Today | Yesterday | 7 days | 30 days | Custom). */
+export const PeriodPicker: React.FC<PeriodPickerProps> = ({
+  dateFilter,
+  setDateFilter,
+  customDateRange,
+  setCustomDateRange,
+  onChange,
+}) => {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
 
@@ -54,7 +107,15 @@ export const PeriodPicker: React.FC<{ onChange?: () => void }> = ({ onChange }) 
           aria-pressed={dateFilter === 'custom'}
           aria-expanded={open}
           aria-haspopup="dialog"
-          onClick={() => { const wasCustom = dateFilter === 'custom'; pick('custom'); setOpen((o) => (wasCustom ? !o : true)); }}
+          onClick={() => {
+            if (customDateRange.start && customDateRange.end) {
+              const wasCustom = dateFilter === 'custom';
+              pick('custom');
+              setOpen((o) => (wasCustom ? !o : true));
+            } else {
+              setOpen((o) => !o);
+            }
+          }}
           className={`${tabClass(dateFilter === 'custom')} inline-flex items-center gap-1.5`}
         >
           <Calendar className="w-4 h-4" />
@@ -71,7 +132,15 @@ export const PeriodPicker: React.FC<{ onChange?: () => void }> = ({ onChange }) 
                 type="date"
                 value={customDateRange.start}
                 max={customDateRange.end || istToday()}
-                onChange={(e) => { setCustomDateRange({ ...customDateRange, start: e.target.value }); onChange?.(); }}
+                onChange={(e) => {
+                  const next = { ...customDateRange, start: e.target.value };
+                  setCustomDateRange(next);
+                  if (next.start && next.end) {
+                    if (dateFilter !== 'custom') setDateFilter('custom');
+                    onChange?.();
+                    setOpen(false);
+                  }
+                }}
                 className={inputClass}
               />
             </label>
@@ -82,19 +151,36 @@ export const PeriodPicker: React.FC<{ onChange?: () => void }> = ({ onChange }) 
                 value={customDateRange.end}
                 min={customDateRange.start || undefined}
                 max={istToday()}
-                onChange={(e) => { setCustomDateRange({ ...customDateRange, end: e.target.value }); onChange?.(); }}
+                onChange={(e) => {
+                  const next = { ...customDateRange, end: e.target.value };
+                  setCustomDateRange(next);
+                  if (next.start && next.end) {
+                    if (dateFilter !== 'custom') setDateFilter('custom');
+                    onChange?.();
+                    setOpen(false);
+                  }
+                }}
                 className={inputClass}
               />
             </label>
           </div>
-          <div className="flex justify-end">
-            <button
-              type="button"
-              onClick={() => setOpen(false)}
-              className="px-3 py-1.5 rounded-md bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold transition-colors duration-200"
-            >
-              Show these dates
-            </button>
+          <div className="flex items-center justify-between text-xs">
+            <span className="text-slate-400">
+              {customDateRange.start && customDateRange.end ? 'Applied' : 'Select both dates'}
+            </span>
+            {(customDateRange.start || customDateRange.end) && (
+              <button
+                type="button"
+                onClick={() => {
+                  setCustomDateRange({ start: '', end: '' });
+                  if (dateFilter === 'custom') setDateFilter('today');
+                  onChange?.();
+                }}
+                className="font-semibold text-slate-500 hover:text-blue-700 transition-colors duration-200"
+              >
+                Clear
+              </button>
+            )}
           </div>
         </div>
       )}

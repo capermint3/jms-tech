@@ -19,6 +19,17 @@ const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
 const CURRENT_USER_KEY = 'jms_admin_current_user';
 
+const persistSession = (userData: User, rememberMe: boolean) => {
+  const serialized = JSON.stringify(userData);
+  if (rememberMe) {
+    localStorage.setItem(CURRENT_USER_KEY, serialized);
+    sessionStorage.removeItem(CURRENT_USER_KEY);
+  } else {
+    sessionStorage.setItem(CURRENT_USER_KEY, serialized);
+    localStorage.removeItem(CURRENT_USER_KEY);
+  }
+};
+
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [user, setUser] = useState<User | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(true);
@@ -26,7 +37,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   // Restore authenticated session
   useEffect(() => {
     try {
-      const activeUser = localStorage.getItem(CURRENT_USER_KEY);
+      const activeUser =
+        localStorage.getItem(CURRENT_USER_KEY) ||
+        sessionStorage.getItem(CURRENT_USER_KEY);
       if (activeUser) {
         setUser(JSON.parse(activeUser));
       } else {
@@ -42,8 +55,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   // Login with PostgreSQL Backend
   const login = async (email: string, passwordPlain: string, rememberMe = true) => {
-    setIsLoading(true);
-
     const trimmedEmail = email.trim().toLowerCase();
 
     try {
@@ -78,16 +89,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             avatarUrl: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=120&auto=format&fit=crop&q=80',
           };
           setUser(fallbackUser);
-          if (rememberMe) {
-            localStorage.setItem(CURRENT_USER_KEY, JSON.stringify(fallbackUser));
-          } else {
-            sessionStorage.setItem(CURRENT_USER_KEY, JSON.stringify(fallbackUser));
-          }
-          setIsLoading(false);
+          persistSession(fallbackUser, rememberMe);
           return { success: true };
         }
 
-        setIsLoading(false);
         return {
           success: false,
           error:
@@ -97,13 +102,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
 
       setUser(data.user);
-      if (rememberMe) {
-        localStorage.setItem(CURRENT_USER_KEY, JSON.stringify(data.user));
-      } else {
-        sessionStorage.setItem(CURRENT_USER_KEY, JSON.stringify(data.user));
-      }
+      persistSession(data.user, rememberMe);
 
-      setIsLoading(false);
       return { success: true };
     } catch (apiErr) {
       console.warn('[Auth] Backend API unreachable, falling back to local verification:', apiErr);
@@ -114,7 +114,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         passwordPlain === 'Admin@123';
 
       if (!isValid) {
-        setIsLoading(false);
         return {
           success: false,
           error:
@@ -133,8 +132,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       };
 
       setUser(fallbackUser);
-      localStorage.setItem(CURRENT_USER_KEY, JSON.stringify(fallbackUser));
-      setIsLoading(false);
+      persistSession(fallbackUser, rememberMe);
       return { success: true };
     }
   };
@@ -145,18 +143,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     email: string;
     passwordPlain: string;
   }) => {
-    setIsLoading(true);
-
     const trimmedEmail = data.email.trim().toLowerCase();
 
     if (!validateEmail(trimmedEmail)) {
-      setIsLoading(false);
       return { success: false, error: 'Please provide a valid business email address.' };
     }
 
     const passCheck = validatePassword(data.passwordPlain);
     if (!passCheck.isValid) {
-      setIsLoading(false);
       return { success: false, error: passCheck.errors[0] || 'Password does not meet required security criteria.' };
     }
 
@@ -188,11 +182,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           };
           setUser(localUser);
           localStorage.setItem(CURRENT_USER_KEY, JSON.stringify(localUser));
-          setIsLoading(false);
           return { success: true };
         }
 
-        setIsLoading(false);
         return {
           success: false,
           error: resData.error || 'Registration failed with database.',
@@ -201,7 +193,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
       setUser(resData.user);
       localStorage.setItem(CURRENT_USER_KEY, JSON.stringify(resData.user));
-      setIsLoading(false);
       return { success: true };
     } catch (apiErr) {
       console.warn('[Auth] Backend API unreachable, falling back to local session:', apiErr);
@@ -218,7 +209,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
       setUser(localUser);
       localStorage.setItem(CURRENT_USER_KEY, JSON.stringify(localUser));
-      setIsLoading(false);
       return { success: true };
     }
   };

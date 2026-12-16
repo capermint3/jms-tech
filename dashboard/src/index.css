@@ -80,29 +80,30 @@ button:focus-visible {
    top margin, which left a gap above the header on every page except Settings. */
 @layer components {
   .page-header {
-    margin-top: -1rem !important;
-    margin-inline: -1rem;
-    padding: 0.875rem 1rem;
-    border-bottom: 1px solid rgb(226 232 240 / 0.85);
-    background-color: rgb(248 250 252 / 0.92);
+    margin-top: -0.75rem !important;
+    margin-inline: -0.75rem;
+    padding: 0.625rem 0.75rem;
+    border-bottom: 1px solid rgb(226 232 240 / 0.9);
+    background-color: rgb(255 255 255 / 0.94);
+    box-shadow: 0 1px 3px 0 rgb(15 23 42 / 0.04);
   }
   @media (min-width: 640px) {
     .page-header {
       position: sticky;
-      top: var(--navbar-h, 64px);
+      top: var(--navbar-h, 0px);
       z-index: 20;
-      margin-top: -1.5rem !important;
-      margin-inline: -1.5rem;
-      padding: 0.875rem 1.5rem;
+      margin-top: -1rem !important;
+      margin-inline: -1rem;
+      padding: 0.625rem 1rem;
       backdrop-filter: blur(12px);
       -webkit-backdrop-filter: blur(12px);
     }
   }
   @media (min-width: 1024px) {
     .page-header {
-      margin-top: -2rem !important;
-      margin-inline: -2rem;
-      padding: 1rem 2rem;
+      margin-top: -1.25rem !important;
+      margin-inline: -1.25rem;
+      padding: 0.625rem 1.25rem;
     }
   }
 }

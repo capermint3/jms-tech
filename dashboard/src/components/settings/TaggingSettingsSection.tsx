@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Check, Eye, EyeOff, Pencil, Plus, TrendingUp, X } from 'lucide-react';
 import { useShowroom } from '../../context/ShowroomContext';
+import { useConfirmDialog } from '../common/ConfirmDialog';
 import { StoreProfile, VisitPurposeOption } from '../../types';
 import { isSalesPurpose, makeTaggingId, nextTaggingColor } from '../../data/taggingPresets';
 import { Field, Notice, SectionCard, SettingRow, SettingsSectionProps } from './ui';
@@ -70,6 +71,7 @@ type Draft = { id: string; name: string; purposes: VisitPurposeOption[]; isNew: 
 
 export const TaggingSettingsSection: React.FC<SettingsSectionProps> = ({ onDirtyChange }) => {
   const { taggingConfig, updateTaggingConfig } = useShowroom();
+  const { confirm } = useConfirmDialog();
   const { presetId: activeId, purposes: activePurposes } = taggingConfig;
 
   // Saved profiles, with the active store's live categories folded in (top-level `purposes` is authoritative).
@@ -127,7 +129,14 @@ export const TaggingSettingsSection: React.FC<SettingsSectionProps> = ({ onDirty
   const deleteStore = async (id: string) => {
     const store = profiles.find((p) => p.id === id);
     if (!store || id === activeId || draft || isSaving) return;
-    if (!window.confirm(`Delete the store type “${store.name}” and its purposes? Past visitors keep their tags.`)) return;
+    const ok = await confirm({
+      title: 'Delete Store Type?',
+      message: `Delete the store type “${store.name}” and its purposes? Past visitors keep their tags.`,
+      confirmLabel: 'Delete',
+      cancelLabel: 'Cancel',
+      tone: 'danger',
+    });
+    if (!ok) return;
     await persist(
       { presetId: activeId, storeProfiles: profiles.filter((p) => p.id !== id), purposes: activePurposes },
       `Deleted ${store.name}.`,

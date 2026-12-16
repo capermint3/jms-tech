@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Pencil, Plus, RefreshCw, Trash2, Video } from 'lucide-react';
 import { useShowroom } from '../../context/ShowroomContext';
+import { useConfirmDialog } from '../common/ConfirmDialog';
 import { cameraService, CameraModel, DepartmentModel } from '../../services/cameraService';
 import { Field, Modal, Notice, SectionCard, Switch } from './ui';
 import { useNotice } from './useNotice';
@@ -20,6 +21,7 @@ const EMPTY_FORM: ZoneForm = { id: '', name: '', color: ZONE_COLORS[0], cameraId
 
 export const ZonesSection: React.FC = () => {
   const { refreshDepartments } = useShowroom();
+  const { confirm } = useConfirmDialog();
   const [zones, setZones] = useState<DepartmentModel[]>([]);
   const [cameras, setCameras] = useState<CameraModel[]>([]);
   const [loading, setLoading] = useState(true);
@@ -113,7 +115,14 @@ export const ZonesSection: React.FC = () => {
   };
 
   const deleteZone = async (z: DepartmentModel) => {
-    if (!window.confirm(`Delete “${z.name}”? Its area will be removed from the detector screen.`)) return;
+    const confirmed = await confirm({
+      title: 'Delete Zone?',
+      message: `Delete “${z.name}”? Its area will be removed from the detector screen.`,
+      confirmLabel: 'Delete',
+      cancelLabel: 'Cancel',
+      tone: 'danger',
+    });
+    if (!confirmed) return;
     try {
       const ok = await cameraService.deleteDepartment(z.id);
       if (ok) {
@@ -320,7 +329,7 @@ export const ZonesSection: React.FC = () => {
               <button type="button" onClick={closeForm} className={btnSecondary}>
                 Cancel
               </button>
-              <button type="submit" disabled={saving} className={btnPrimary}>
+              <button type="submit" disabled={saving || !form.name.trim() || !form.id.trim()} className={btnPrimary}>
                 {saving ? 'Saving…' : editingId ? 'Save zone' : 'Add zone'}
               </button>
             </div>

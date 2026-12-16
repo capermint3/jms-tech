@@ -1,4 +1,3 @@
-import { useSearchParams } from 'react-router-dom';
 import React, { createContext, useContext, useState, useEffect, useMemo, useCallback } from 'react';
 import {
   VisitorRecord,
@@ -62,8 +61,6 @@ interface ShowroomContextType {
   // Employees & Attendance
   employees: Employee[];
   attendance: AttendanceRecord[];
-  /** Attendance records filtered by the global Report Scope (dateFilter / customDateRange). */
-  scopedAttendance: AttendanceRecord[];
   /** Fetch attendance records for a specific date (YYYY-MM-DD) or inclusive date range. */
   fetchAttendanceForRange: (params: {
     date?: string;
@@ -106,59 +103,12 @@ interface ShowroomContextType {
   activePurposes: VisitPurposeOption[];
   purposeColorMap: Record<string, string>;
 
-  // Filters & State
-  dateFilter: DateFilterOption;
-  setDateFilter: (filter: DateFilterOption) => void;
-  customDateRange: { start: string; end: string };
-  setCustomDateRange: (range: { start: string; end: string }) => void;
-
-  // Simulation & Real-time
-  isLiveSimulationActive: boolean;
-  toggleLiveSimulation: () => void;
-  lastSimulatedEvent: string | null;
-
-  // Computed Metrics
-  metrics: {
-    virtualLineCrossings: number;
-    totalVisitors: number;
-    comparisonYesterdayPct: number;
-    yesterdayVisitors: number;
-    employeesTotal: number;
-    employeesPresent: number;
-    employeesAbsent: number;
-    employeesOnDuty: number;
-    employeesLate: number;
-    employeesOnLeave: number;
-    busiestHour: string;
-    busiestHourCount: number;
-    morningTraffic: number;
-    afternoonTraffic: number;
-    eveningTraffic: number;
-    avgDurationMinutes: number;
-    medianDurationMinutes: number;
-    shortestDurationMinutes: number;
-    longestDurationMinutes: number;
-    untaggedCount: number;
-    taggedCount: number;
-    conversion: ConversionStats;
-    salespersonConversion: SalespersonConversion[];
-    hourlyChartData: HourlyFootfall[];
-    last7HourlyAvg: number[];
-    last7ActiveDays: number;
-    durationDistribution: DurationDistribution[];
-    purposeDistribution: PurposeDistribution[];
-    sectionCounts: { sales: number; accounts: number; [key: string]: number };
-    sectionOccupancy: { sales: number; accounts: number; [key: string]: number };
-    unattendedWaitingCount: number;
-    waitingBreachCount: number;
-    activeBreachCount: number;
-    breachVisitors: VisitorRecord[];
-    avgWaitingSeconds: number;
-    avgWaitingFormatted: string;
-    longestWaitingSeconds: number;
-    slaCompliancePct: number;
-    currentlyWaitingVisitors: VisitorRecord[];
-  };
+  // Computed Metrics (live today metrics; use getMetricsForPeriod for period-filtered views)
+  metrics: ShowroomMetrics;
+  getMetricsForPeriod: (
+    period: DateFilterOption,
+    customRange?: { start: string; end: string }
+  ) => ShowroomMetrics;
 
   // Section Tracking
   sectionCounts: { sales: number; accounts: number; [key: string]: number };
@@ -178,9 +128,56 @@ interface ShowroomContextType {
   refreshDepartments: () => Promise<void>;
   lastSyncedFootfall: number | null;
 
+  // Simulation & Real-time
+  isLiveSimulationActive: boolean;
+  toggleLiveSimulation: () => void;
+  lastSimulatedEvent: string | null;
+
   // CSV Export
-  exportVisitorsCSV: () => void;
-  exportAttendanceCSV: () => void;
+  exportVisitorsCSV: (period?: DateFilterOption, customRange?: { start: string; end: string }) => void;
+  exportAttendanceCSV: (rows?: AttendanceRecord[]) => void;
+}
+
+export interface ShowroomMetrics {
+  virtualLineCrossings: number;
+  totalVisitors: number;
+  comparisonYesterdayPct: number;
+  yesterdayVisitors: number;
+  employeesTotal: number;
+  employeesPresent: number;
+  employeesAbsent: number;
+  employeesOnDuty: number;
+  employeesLate: number;
+  employeesOnLeave: number;
+  busiestHour: string;
+  busiestHourCount: number;
+  morningTraffic: number;
+  afternoonTraffic: number;
+  eveningTraffic: number;
+  avgDurationMinutes: number;
+  medianDurationMinutes: number;
+  shortestDurationMinutes: number;
+  longestDurationMinutes: number;
+  untaggedCount: number;
+  taggedCount: number;
+  conversion: ConversionStats;
+  salespersonConversion: SalespersonConversion[];
+  hourlyChartData: HourlyFootfall[];
+  last7HourlyAvg: number[];
+  last7ActiveDays: number;
+  durationDistribution: DurationDistribution[];
+  purposeDistribution: PurposeDistribution[];
+  sectionCounts: { sales: number; accounts: number; [key: string]: number };
+  sectionOccupancy: { sales: number; accounts: number; [key: string]: number };
+  unattendedWaitingCount: number;
+  waitingBreachCount: number;
+  activeBreachCount: number;
+  breachVisitors: VisitorRecord[];
+  avgWaitingSeconds: number;
+  avgWaitingFormatted: string;
+  longestWaitingSeconds: number;
+  slaCompliancePct: number;
+  currentlyWaitingVisitors: VisitorRecord[];
 }
 
 const ShowroomContext = createContext<ShowroomContextType | undefined>(undefined);
@@ -251,8 +248,9 @@ export const ShowroomProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(d);
   }, []);
 
-  const [scopedAttendance, setScopedAttendance] = useState<AttendanceRecord[] | null>(null);
   const attendanceLookupRef = React.useRef<Map<string, AttendanceRecord>>(new Map());
+  const attendanceMutationSeqRef = React.useRef(0);
+  const pendingPunchCountRef = React.useRef(0);
 
   const mapBackendAttendanceRecord = useCallback((r: any, idx: number): AttendanceRecord => {
     const fallbackDate = istDateStr(0);
@@ -377,11 +375,19 @@ export const ShowroomProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     };
 
     const fetchBackendAttendance = async () => {
+      if (pendingPunchCountRef.current > 0) return;
+      const seqBefore = attendanceMutationSeqRef.current;
       try {
         const res = await fetch(`${FASTAPI_BASE_URL}/api/v1/attendance/daily`);
         if (res.ok) {
           const data = await res.json();
-          if (isMounted && data.records && Array.isArray(data.records)) {
+          if (
+            isMounted &&
+            seqBefore === attendanceMutationSeqRef.current &&
+            pendingPunchCountRef.current === 0 &&
+            data.records &&
+            Array.isArray(data.records)
+          ) {
             const mapped: AttendanceRecord[] = data.records.map(mapBackendAttendanceRecord);
             setAttendance(mapped);
           }
@@ -419,38 +425,6 @@ export const ShowroomProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     return saved ? JSON.parse(saved) : INITIAL_SHOWROOM_SETTINGS;
   });
 
-  const [searchParams, setSearchParams] = useSearchParams();
-  const [dateFilter, setDateFilter] = useState<DateFilterOption>(() => {
-    const r = searchParams.get('range');
-    return r && ['today', 'yesterday', 'last7', 'last30', 'custom'].includes(r) ? (r as DateFilterOption) : 'today';
-  });
-  const [customDateRange, setCustomDateRange] = useState(() => {
-    const qs = searchParams.get('from');
-    const qe = searchParams.get('to');
-    if (qs && qe) return { start: qs, end: qe };
-    const t = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date());
-    return { start: t, end: t };
-  });
-
-  // Persist the selected analytics period in the URL (shareable / survives refresh)
-  useEffect(() => {
-    setSearchParams(
-      (prev) => {
-        const next = new URLSearchParams(prev);
-        if (dateFilter === 'today') next.delete('range');
-        else next.set('range', dateFilter);
-        if (dateFilter === 'custom') {
-          next.set('from', customDateRange.start);
-          next.set('to', customDateRange.end);
-        } else {
-          next.delete('from');
-          next.delete('to');
-        }
-        return next;
-      },
-      { replace: true },
-    );
-  }, [dateFilter, customDateRange, setSearchParams]);
   const [isLiveSimulationActive, setIsLiveSimulationActive] = useState<boolean>(false);
   const [lastSimulatedEvent, setLastSimulatedEvent] = useState<string | null>(null);
 
@@ -824,43 +798,6 @@ export const ShowroomProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [visitorHistoryFrom]);
 
-  // Analytics custom ranges reaching further back than the default window widen it.
-  useEffect(() => {
-    if (dateFilter === 'custom') ensureVisitorHistoryFrom(customDateRange.start || customDateRange.end);
-  }, [dateFilter, customDateRange.start, customDateRange.end, ensureVisitorHistoryFrom]);
-
-  // Keep scopedAttendance in sync with the global Report Scope (dateFilter / customDateRange).
-  useEffect(() => {
-    let cancelled = false;
-    if (dateFilter === 'today') {
-      setScopedAttendance(null);
-      return;
-    }
-    const loadScoped = async () => {
-      const todayStr = istDateStr(0);
-      let rows: AttendanceRecord[] = [];
-      if (dateFilter === 'yesterday') {
-        rows = await fetchAttendanceForRange({ date: istDateStr(-1) });
-      } else if (dateFilter === 'last7' || dateFilter === 'last30') {
-        const startStr = istDateStr(dateFilter === 'last7' ? -6 : -29);
-        rows = await fetchAttendanceForRange({ startDate: startStr, endDate: todayStr });
-      } else if (dateFilter === 'custom') {
-        const { start, end } = customDateRange;
-        if (start || end) {
-          rows = await fetchAttendanceForRange({
-            startDate: start || undefined,
-            endDate: end || undefined,
-          });
-        }
-      }
-      if (!cancelled) setScopedAttendance(rows);
-    };
-    loadScoped();
-    return () => {
-      cancelled = true;
-    };
-  }, [dateFilter, customDateRange.start, customDateRange.end, istDateStr, fetchAttendanceForRange]);
-
   // Add new visitor
   const addNewVisitor = (record: Partial<VisitorRecord>) => {
     const now = new Date();
@@ -1127,12 +1064,10 @@ export const ShowroomProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
   const findAttendanceRecord = (recordId: string): AttendanceRecord | undefined =>
     attendance.find((item) => item.id === recordId) ||
-    scopedAttendance?.find((item) => item.id === recordId) ||
     attendanceLookupRef.current.get(recordId);
 
   const patchAttendanceRecord = (recordId: string, updater: (item: AttendanceRecord) => AttendanceRecord) => {
     setAttendance((prev) => prev.map((item) => (item.id === recordId ? updater(item) : item)));
-    setScopedAttendance((prev) => (prev ? prev.map((item) => (item.id === recordId ? updater(item) : item)) : prev));
     const existing = attendanceLookupRef.current.get(recordId);
     if (existing) attendanceLookupRef.current.set(recordId, updater(existing));
   };
@@ -1297,9 +1232,11 @@ export const ShowroomProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     }
   };
 
-  const quickCheckInEmployee = (employeeId: string) => {
+  const quickCheckInEmployee = async (employeeId: string) => {
     const now = new Date();
     const timeStr = now.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: true });
+    attendanceMutationSeqRef.current += 1;
+    pendingPunchCountRef.current += 1;
     setAttendance((prev) =>
       prev.map((item) => {
         if (item.employeeId === employeeId) {
@@ -1307,17 +1244,36 @@ export const ShowroomProvider: React.FC<{ children: React.ReactNode }> = ({ chil
             ...item,
             checkInTime: timeStr,
             status: 'Present',
-            method: 'Biometric',
+            method: 'Manual Override',
           };
         }
         return item;
       })
     );
+
+    try {
+      await fetch(`${FASTAPI_BASE_URL}/api/v1/attendance/punch`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          employee_id: employeeId,
+          event_type: 'CHECK_IN',
+          confidence: 1.0,
+        }),
+      });
+    } catch (err) {
+      console.warn('Backend quick check-in failed:', err);
+    } finally {
+      pendingPunchCountRef.current = Math.max(0, pendingPunchCountRef.current - 1);
+      attendanceMutationSeqRef.current += 1;
+    }
   };
 
   const quickCheckOutEmployee = async (employeeId: string) => {
     const now = new Date();
     const timeStr = now.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: true });
+    attendanceMutationSeqRef.current += 1;
+    pendingPunchCountRef.current += 1;
     setAttendance((prev) =>
       prev.map((item) => {
         if (item.employeeId === employeeId) {
@@ -1362,6 +1318,9 @@ export const ShowroomProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       }
     } catch (err) {
       console.warn('Backend quick check-out failed:', err);
+    } finally {
+      pendingPunchCountRef.current = Math.max(0, pendingPunchCountRef.current - 1);
+      attendanceMutationSeqRef.current += 1;
     }
   };
 
@@ -1612,30 +1571,34 @@ export const ShowroomProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     };
   }, [lastSyncedFootfall]);
 
-  // Dynamic analytics calculations
-  const metrics = useMemo(() => {
+  // Dynamic analytics calculations for any requested period
+  const getMetricsForPeriod = useCallback((
+    period: DateFilterOption,
+    customRange: { start: string; end: string } = { start: '', end: '' },
+  ): ShowroomMetrics => {
     // Current IST date strings
     const todayStr = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date());
     const yesterdayObj = new Date();
     yesterdayObj.setDate(yesterdayObj.getDate() - 1);
     const yesterdayStr = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(yesterdayObj);
 
-    // Active visitors filtered by active dateFilter
+    // Active visitors filtered by requested period
     let activeVisitors = visitors;
-    if (dateFilter === 'today') {
+    if (period === 'today') {
       activeVisitors = visitors.filter((v) => !v.date || v.date === todayStr);
-    } else if (dateFilter === 'yesterday') {
+    } else if (period === 'yesterday') {
       activeVisitors = visitors.filter((v) => v.date === yesterdayStr);
-    } else if (dateFilter === 'last7' || dateFilter === 'last30') {
+    } else if (period === 'last7' || period === 'last30') {
       const startObj = new Date();
-      startObj.setDate(startObj.getDate() - (dateFilter === 'last7' ? 6 : 29));
+      startObj.setDate(startObj.getDate() - (period === 'last7' ? 6 : 29));
       const startStr = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(startObj);
       activeVisitors = visitors.filter((v) => !!v.date && v.date >= startStr && v.date <= todayStr);
-    } else if (dateFilter === 'custom') {
-      const { start, end } = customDateRange;
-      activeVisitors = visitors.filter(
-        (v) => !!v.date && (!start || v.date >= start) && (!end || v.date <= end),
-      );
+    } else if (period === 'custom') {
+      const { start, end } = customRange;
+      activeVisitors =
+        !start && !end
+          ? []
+          : visitors.filter((v) => !!v.date && (!start || v.date >= start) && (!end || v.date <= end));
     }
 
     // Total visitors
@@ -1955,28 +1918,41 @@ export const ShowroomProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       slaCompliancePct,
       currentlyWaitingVisitors,
     };
-  }, [visitors, attendance, sectionCounts, sectionOccupancy, dateFilter, customDateRange, waitingConfig, lastSyncedFootfall, taggingConfig.purposes, purposeColorMap]);
+  }, [visitors, attendance, sectionCounts, sectionOccupancy, waitingConfig, lastSyncedFootfall, taggingConfig.purposes, purposeColorMap]);
 
-  const filterVisitorsByScope = () => {
+  // Live today metrics (never affected by dashboard/page period filters)
+  const metrics = useMemo(
+    () => getMetricsForPeriod('today'),
+    [getMetricsForPeriod],
+  );
+
+  const filterVisitorsByScope = (
+    period: DateFilterOption = 'today',
+    customRange: { start: string; end: string } = { start: '', end: '' },
+  ) => {
     const todayStr = istDateStr(0);
-    if (dateFilter === 'today') return visitors.filter((v) => !v.date || v.date === todayStr);
-    if (dateFilter === 'yesterday') {
+    if (period === 'today') return visitors.filter((v) => !v.date || v.date === todayStr);
+    if (period === 'yesterday') {
       const yStr = istDateStr(-1);
       return visitors.filter((v) => v.date === yStr);
     }
-    if (dateFilter === 'last7' || dateFilter === 'last30') {
-      const startStr = istDateStr(dateFilter === 'last7' ? -6 : -29);
+    if (period === 'last7' || period === 'last30') {
+      const startStr = istDateStr(period === 'last7' ? -6 : -29);
       return visitors.filter((v) => !!v.date && v.date >= startStr && v.date <= todayStr);
     }
-    if (dateFilter === 'custom') {
-      const { start, end } = customDateRange;
+    if (period === 'custom') {
+      const { start, end } = customRange;
+      if (!start && !end) return [];
       return visitors.filter((v) => !!v.date && (!start || v.date >= start) && (!end || v.date <= end));
     }
     return visitors;
   };
 
   // Export functions
-  const exportVisitorsCSV = () => {
+  const exportVisitorsCSV = (
+    period: DateFilterOption = 'today',
+    customRange: { start: string; end: string } = { start: '', end: '' },
+  ) => {
     const headers = [
       'Visitor ID',
       'Date',
@@ -1997,7 +1973,7 @@ export const ShowroomProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       'System Notes',
     ];
 
-    const rows = filterVisitorsByScope().map((v) => [
+    const rows = filterVisitorsByScope(period, customRange).map((v) => [
       v.visitorId,
       v.date,
       v.firstSeenTime,
@@ -2020,7 +1996,7 @@ export const ShowroomProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     downloadCsv(`Showroom_Visitors_Report_${istDateStr(0)}.csv`, headers, rows);
   };
 
-  const exportAttendanceCSV = () => {
+  const exportAttendanceCSV = (attendanceRows?: AttendanceRecord[]) => {
     const headers = [
       'Employee ID',
       'Name',
@@ -2034,7 +2010,7 @@ export const ShowroomProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       'Method',
     ];
 
-    const rows = (scopedAttendance ?? attendance).map((a) => [
+    const rows = (attendanceRows ?? attendance).map((a) => [
       a.employeeId,
       a.employeeName,
       a.role,
@@ -2068,7 +2044,6 @@ export const ShowroomProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         markVisitorAsEmployee,
         employees,
         attendance,
-        scopedAttendance: scopedAttendance ?? attendance,
         fetchAttendanceForRange,
         addEmployee,
         updateEmployee,
@@ -2089,14 +2064,11 @@ export const ShowroomProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         updateTaggingConfig,
         activePurposes,
         purposeColorMap,
-        dateFilter,
-        setDateFilter,
-        customDateRange,
-        setCustomDateRange,
         isLiveSimulationActive,
         toggleLiveSimulation,
         lastSimulatedEvent,
         metrics,
+        getMetricsForPeriod,
         lastSyncedFootfall,
         sectionCounts,
         sectionOccupancy,

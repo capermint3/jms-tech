@@ -787,8 +787,8 @@ export const AddEmployeeModal: React.FC<AddEmployeeModalProps> = ({
 
               <button
                 type="submit"
-                disabled={isSubmitting}
-                className="flex-1 py-2.5 bg-indigo-600 hover:bg-indigo-700 disabled:bg-indigo-400 text-white font-bold rounded-xl text-xs shadow-md shadow-indigo-600/25 flex items-center justify-center gap-2 transition"
+                disabled={isSubmitting || !employeeId.trim() || !name.trim() || !designation.trim()}
+                className="flex-1 py-2.5 bg-indigo-600 hover:bg-indigo-700 disabled:bg-indigo-400 disabled:cursor-not-allowed text-white font-bold rounded-xl text-xs shadow-md shadow-indigo-600/25 flex items-center justify-center gap-2 transition"
               >
                 {isSubmitting ? (
                   <>

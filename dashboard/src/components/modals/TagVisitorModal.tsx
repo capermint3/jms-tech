@@ -3,7 +3,7 @@ import { VisitorRecord, VisitPurpose, VisitOutcome, VISIT_OUTCOMES } from '../..
 import { isSalesPurpose, isBookingPurpose } from '../../data/taggingPresets';
 import { useShowroom } from '../../context/ShowroomContext';
 import { customerPhoneError } from '../../utils/formatters';
-import { X, UserCheck, CheckCircle2, ZoomIn, User, Phone } from 'lucide-react';
+import { X, UserCheck, CheckCircle2, ZoomIn, User, Phone, BadgeCheck } from 'lucide-react';
 
 interface TagVisitorModalProps {
   visitor: VisitorRecord | null;
@@ -11,7 +11,7 @@ interface TagVisitorModalProps {
 }
 
 export const TagVisitorModal: React.FC<TagVisitorModalProps> = ({ visitor, onClose }) => {
-  const { tagVisitor, employees, activePurposes, purposeColorMap, taggingConfig } = useShowroom();
+  const { tagVisitor, markVisitorAsEmployee, employees, activePurposes, purposeColorMap, taggingConfig } = useShowroom();
 
   const [selectedPurpose, setSelectedPurpose] = useState<VisitPurpose>('');
   const [selectedSalesperson, setSelectedSalesperson] = useState<string>('');
@@ -23,6 +23,10 @@ export const TagVisitorModal: React.FC<TagVisitorModalProps> = ({ visitor, onClo
   const [isSaving, setIsSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [isZoomed, setIsZoomed] = useState(false);
+  const [showMarkStaff, setShowMarkStaff] = useState(false);
+  const [staffEmployeeId, setStaffEmployeeId] = useState('');
+  const [isMarkingStaff, setIsMarkingStaff] = useState(false);
+  const [staffError, setStaffError] = useState<string | null>(null);
 
   const formatDate = (dateStr?: string) => {
     if (!dateStr) {
@@ -67,6 +71,10 @@ export const TagVisitorModal: React.FC<TagVisitorModalProps> = ({ visitor, onClo
       setIsSaving(false);
       setSaveError(null);
       setIsZoomed(false);
+      setShowMarkStaff(false);
+      setStaffEmployeeId('');
+      setIsMarkingStaff(false);
+      setStaffError(null);
     }
   }, [visitor, taggingConfig.requireManualPurpose, activePurposes]);
 
@@ -88,6 +96,17 @@ export const TagVisitorModal: React.FC<TagVisitorModalProps> = ({ visitor, onClo
   const selectedPurposeOpt = displayPurposes.find((p) => p.label === selectedPurpose);
   const showOutcome = !!selectedPurpose && isSalesPurpose(selectedPurposeOpt ?? { label: selectedPurpose });
 
+  const initialPurpose = visitor.visitPurpose || '';
+  const initialOutcome = visitor.visitOutcome ?? (isBookingPurpose(visitor.visitPurpose) ? 'Booked' : null);
+  const effectiveOutcome = showOutcome ? selectedOutcome : null;
+  const hasChanges =
+    selectedPurpose !== initialPurpose ||
+    selectedSalesperson !== (visitor.assignedSalesperson || '') ||
+    effectiveOutcome !== initialOutcome ||
+    notes.trim() !== (visitor.staffNotes || '').trim() ||
+    customerName.trim() !== (visitor.customerName || '').trim() ||
+    customerPhone.trim() !== (visitor.customerPhone || '').trim();
+
   const choosePurpose = (label: string) => {
     setSelectedPurpose(label);
     if (isBookingPurpose(label)) setSelectedOutcome('Booked');
@@ -95,7 +114,7 @@ export const TagVisitorModal: React.FC<TagVisitorModalProps> = ({ visitor, onClo
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!selectedPurpose || isSaving) return;
+    if (!selectedPurpose || !hasChanges || isSaving) return;
     const phoneErr = customerPhoneError(customerPhone);
     if (phoneErr) {
       setSaveError(phoneErr);
@@ -164,16 +183,19 @@ export const TagVisitorModal: React.FC<TagVisitorModalProps> = ({ visitor, onClo
         </div>
       )}
 
-      <div className="bg-white rounded-3xl max-w-lg w-full p-6 sm:p-7 shadow-2xl border border-slate-200/80 relative">
+      <div className="bg-white rounded-3xl max-w-2xl w-full max-h-[92vh] flex flex-col overflow-hidden shadow-2xl border border-slate-200/80 relative">
         <button
+          type="button"
           onClick={onClose}
-          className="absolute top-5 right-5 p-2 text-slate-400 hover:text-slate-600 rounded-xl hover:bg-slate-100 transition"
+          aria-label="Close"
+          className="absolute top-4 right-4 z-10 p-2 text-slate-400 hover:text-blue-700 rounded-xl hover:bg-blue-50 transition"
         >
           <X className="w-5 h-5" />
         </button>
 
+        <div className="overflow-y-auto flex-1 p-5 sm:p-6">
         {/* Visitor Card Header with Crisp Portrait */}
-        <div className="flex items-start gap-4 mb-5 p-3.5 bg-slate-50/80 rounded-2xl border border-slate-200/80">
+        <div className="flex items-start gap-4 mb-4 p-3.5 pr-10 bg-slate-50/80 rounded-2xl border border-slate-200/80">
           <div 
             onClick={() => visitor.avatarUrl && setIsZoomed(true)}
             title={visitor.avatarUrl ? "Click to zoom photo" : "No photo"}
@@ -202,11 +224,25 @@ export const TagVisitorModal: React.FC<TagVisitorModalProps> = ({ visitor, onClo
             </div>
           </div>
           <div className="flex-1 min-w-0">
-            <div className="flex items-center gap-2 flex-wrap">
-              <h3 className="font-extrabold text-slate-900 text-base font-['Outfit']">Tag Showroom Visitor</h3>
-              <span className="px-2 py-0.5 rounded-md text-[10px] font-mono font-bold bg-blue-100 text-blue-800">
-                {visitor.visitorId}
-              </span>
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <div className="flex items-center gap-2 flex-wrap">
+                <h3 className="font-extrabold text-slate-900 text-base font-['Outfit']">Tag Showroom Visitor</h3>
+                <span className="px-2 py-0.5 rounded-md text-[10px] font-mono font-bold bg-blue-100 text-blue-800">
+                  {visitor.visitorId}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => { setShowMarkStaff((v) => !v); setStaffError(null); }}
+                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition ${
+                  showMarkStaff
+                    ? 'border-blue-500 bg-blue-50 text-blue-700'
+                    : 'border-slate-200 bg-white text-slate-600 hover:border-blue-400 hover:bg-blue-50 hover:text-blue-700'
+                }`}
+              >
+                <BadgeCheck className="w-3.5 h-3.5" />
+                Mark as employee
+              </button>
             </div>
 
             {/* Arrived, Departed, and Arrival Date line */}
@@ -252,6 +288,59 @@ export const TagVisitorModal: React.FC<TagVisitorModalProps> = ({ visitor, onClo
           </div>
         </div>
 
+        {showMarkStaff && !isSaved && (
+          <div className="mb-4 p-3.5 rounded-2xl border border-blue-200 bg-blue-50/70 space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-bold text-blue-950 flex items-center gap-1.5">
+                <BadgeCheck className="w-4 h-4 text-blue-600" />
+                Staff member counted as a visitor?
+              </span>
+              <button
+                type="button"
+                onClick={() => setShowMarkStaff(false)}
+                className="text-[11px] font-semibold text-slate-500 hover:text-slate-700"
+              >
+                Close
+              </button>
+            </div>
+            <div className="flex flex-col sm:flex-row gap-2">
+              <select
+                value={staffEmployeeId}
+                onChange={(e) => { setStaffEmployeeId(e.target.value); setStaffError(null); }}
+                disabled={isMarkingStaff}
+                className="flex-1 px-3 py-2 text-xs bg-white border border-slate-200 rounded-xl focus:border-blue-600 outline-none font-semibold text-slate-800"
+              >
+                <option value="">Select employee...</option>
+                {employees.map((emp) => (
+                  <option key={emp.id} value={emp.id}>
+                    {emp.name} — {emp.role}
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                disabled={!staffEmployeeId || isMarkingStaff}
+                onClick={async () => {
+                  if (!staffEmployeeId) return;
+                  setIsMarkingStaff(true);
+                  setStaffError(null);
+                  const res = await markVisitorAsEmployee(visitor.id, staffEmployeeId);
+                  setIsMarkingStaff(false);
+                  if (!res.ok) {
+                    setStaffError(res.error || 'Could not mark as employee.');
+                    return;
+                  }
+                  onClose();
+                }}
+                className="px-3.5 py-2 rounded-xl bg-blue-600 enabled:hover:bg-blue-700 disabled:opacity-45 disabled:cursor-not-allowed text-white text-xs font-bold transition shrink-0"
+              >
+                {isMarkingStaff ? 'Marking...' : 'Confirm Employee'}
+              </button>
+            </div>
+            {staffError && <p className="text-[11px] font-semibold text-rose-600">{staffError}</p>}
+          </div>
+        )}
+
         {isSaved ? (
           <div className="py-8 text-center">
             <CheckCircle2 className="w-12 h-12 text-emerald-500 mx-auto animate-bounce mb-2" />
@@ -259,13 +348,13 @@ export const TagVisitorModal: React.FC<TagVisitorModalProps> = ({ visitor, onClo
             <p className="text-xs text-slate-500">Visitor record updated and synced with showroom CRM.</p>
           </div>
         ) : (
-          <form onSubmit={handleSubmit} className="space-y-4">
+          <form id="tag-visitor-form" onSubmit={handleSubmit} className="space-y-4">
             {/* Quick Purpose Selection Chips */}
             <div>
               <label className="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-2">
                 Select Visit Purpose
               </label>
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
                 {displayPurposes.map((purposeOpt) => {
                   const isSelected = selectedPurpose === purposeOpt.label;
                   return (
@@ -273,17 +362,17 @@ export const TagVisitorModal: React.FC<TagVisitorModalProps> = ({ visitor, onClo
                       key={purposeOpt.id}
                       type="button"
                       onClick={() => choosePurpose(purposeOpt.label)}
-                      className={`p-2.5 rounded-xl text-xs font-bold border text-center transition flex flex-col items-center justify-center gap-1.5 active:scale-95 ${
+                      className={`px-3 py-2.5 rounded-xl text-xs font-bold border text-left transition flex items-center gap-2 active:scale-95 ${
                         isSelected
                           ? 'border-blue-600 bg-blue-50/90 text-blue-900 shadow-xs ring-2 ring-blue-500/30'
-                          : 'border-slate-200/80 bg-slate-50/70 text-slate-700 hover:bg-slate-100'
+                          : 'border-slate-200/80 bg-slate-50/70 text-slate-700 hover:border-blue-300 hover:bg-blue-50/60'
                       }`}
                     >
                       <span
                         className="w-2.5 h-2.5 rounded-full shrink-0"
                         style={{ backgroundColor: purposeOpt.color }}
                       />
-                      <span className="truncate w-full">{purposeOpt.label}</span>
+                      <span className="leading-snug break-words">{purposeOpt.label}</span>
                     </button>
                   );
                 })}
@@ -342,7 +431,7 @@ export const TagVisitorModal: React.FC<TagVisitorModalProps> = ({ visitor, onClo
                     type="text"
                     value={customerName}
                     onChange={(e) => setCustomerName(e.target.value)}
-                    maxLength={100}
+                    maxLength={50}
                     autoComplete="off"
                     aria-label="Customer name"
                     placeholder="Customer name"
@@ -355,13 +444,17 @@ export const TagVisitorModal: React.FC<TagVisitorModalProps> = ({ visitor, onClo
                   </div>
                   <input
                     type="tel"
-                    inputMode="tel"
+                    inputMode="numeric"
+                    pattern="[0-9]*"
                     value={customerPhone}
-                    onChange={(e) => setCustomerPhone(e.target.value)}
-                    maxLength={20}
+                    onChange={(e) => {
+                      setCustomerPhone(e.target.value.replace(/\D/g, ''));
+                      if (saveError) setSaveError(null);
+                    }}
+                    maxLength={15}
                     autoComplete="off"
                     aria-label="Customer phone"
-                    placeholder="Phone number"
+                    placeholder="Phone number (Optional)"
                     className="w-full pl-10 pr-3.5 py-2.5 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:border-blue-600 focus:ring-2 focus:ring-blue-100 outline-none transition font-semibold text-slate-800"
                   />
                 </div>
@@ -394,9 +487,12 @@ export const TagVisitorModal: React.FC<TagVisitorModalProps> = ({ visitor, onClo
 
             {/* Visit Notes */}
             <div>
-              <label className="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1.5">
-                {taggingConfig.notesFieldLabel}
-              </label>
+              <div className="flex items-center justify-between mb-1.5">
+                <label className="block text-xs font-bold uppercase tracking-wider text-slate-600">
+                  {taggingConfig.notesFieldLabel}
+                </label>
+                <span className="text-[11px] text-slate-400 tabular-nums">{notes.length}/500</span>
+              </div>
               <div className="relative">
                 <textarea
                   value={notes}
@@ -446,25 +542,29 @@ export const TagVisitorModal: React.FC<TagVisitorModalProps> = ({ visitor, onClo
                 {saveError}
               </p>
             )}
-
-            {/* Actions */}
-            <div className="flex gap-2.5 pt-2">
-              <button
-                type="button"
-                onClick={onClose}
-                className="flex-1 py-2.5 bg-white hover:bg-slate-50 text-slate-700 font-bold rounded-xl text-xs border border-slate-300 transition shadow-2xs active:scale-95"
-              >
-                Cancel
-              </button>
-              <button
-                type="submit"
-                disabled={!selectedPurpose || isSaving}
-                className="flex-1 py-2.5 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 disabled:opacity-45 disabled:cursor-not-allowed text-white font-bold rounded-xl text-xs border border-blue-400/30 shadow-md shadow-blue-500/20 transition active:scale-95"
-              >
-                {isSaving ? 'Saving...' : 'Save & Assign Purpose'}
-              </button>
-            </div>
           </form>
+        )}
+        </div>
+
+        {/* Sticky Footer Actions */}
+        {!isSaved && (
+          <div className="flex gap-2.5 px-5 sm:px-6 py-3.5 border-t border-slate-100 bg-white shrink-0">
+            <button
+              type="button"
+              onClick={onClose}
+              className="flex-1 py-2.5 bg-white hover:bg-blue-50 hover:border-blue-400 hover:text-blue-700 text-slate-700 font-bold rounded-xl text-xs border border-slate-300 transition shadow-2xs active:scale-95"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              form="tag-visitor-form"
+              disabled={!selectedPurpose || !hasChanges || isSaving}
+              className="flex-1 py-2.5 bg-gradient-to-r from-blue-600 to-indigo-600 enabled:hover:from-blue-700 enabled:hover:to-indigo-700 enabled:active:scale-95 disabled:opacity-45 disabled:cursor-not-allowed text-white font-bold rounded-xl text-xs border border-blue-400/30 shadow-md shadow-blue-500/20 transition"
+            >
+              {isSaving ? 'Saving...' : 'Save & Assign Purpose'}
+            </button>
+          </div>
         )}
       </div>
     </div>

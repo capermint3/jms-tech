@@ -17,6 +17,7 @@ import {
   SettingsSectionProps,
   Switch } from './ui';
 import { useNotice } from './useNotice';
+import { useConfirmDialog } from '../common/ConfirmDialog';
 import { useReportDirty } from './useReportDirty';
 import { btnGhost, btnPrimary, btnSecondary, inputClass } from './styles';
 
@@ -72,6 +73,7 @@ const withSingleEntrance = (cameras: Record<string, CameraChannelConfig>, entran
   ) as Record<string, CameraChannelConfig>;
 
 export const CameraSettingsSection: React.FC<SettingsSectionProps> = ({ onDirtyChange }) => {
+  const { confirm } = useConfirmDialog();
   const [config, setConfig] = useState<DynamicCameraConfig>(DEFAULT_CAMERA_CONFIG);
   const [savedJson, setSavedJson] = useState<string>(JSON.stringify(DEFAULT_CAMERA_CONFIG));
   const [selected, setSelected] = useState<string>('101');
@@ -182,7 +184,14 @@ export const CameraSettingsSection: React.FC<SettingsSectionProps> = ({ onDirtyC
       flash({ tone: 'error', text: 'You need at least one camera. Add another before removing this one.' });
       return;
     }
-    if (!window.confirm(`Remove “${cam.name}” (channel ${selected})? Its line and zone settings are kept in case you add it back.`)) return;
+    const ok = await confirm({
+      title: 'Remove Camera?',
+      message: `Remove “${cam.name}” (channel ${selected})? Its line and zone settings are kept in case you add it back.`,
+      confirmLabel: 'Remove',
+      cancelLabel: 'Cancel',
+      tone: 'danger',
+    });
+    if (!ok) return;
     const cameras = { ...config.cameras };
     delete cameras[selected];
     const remaining = Object.keys(cameras);
@@ -526,7 +535,11 @@ export const CameraSettingsSection: React.FC<SettingsSectionProps> = ({ onDirtyC
               <button type="button" onClick={closeAdd} className={btnSecondary}>
                 Cancel
               </button>
-              <button type="submit" className={btnPrimary}>
+              <button
+                type="submit"
+                disabled={!addForm.channel.trim() || !addForm.name.trim() || !addForm.source.trim()}
+                className={btnPrimary}
+              >
                 Add camera
               </button>
             </div>

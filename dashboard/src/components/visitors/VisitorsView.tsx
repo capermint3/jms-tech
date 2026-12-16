@@ -1,5 +1,8 @@
 import React, { useState, useMemo, useEffect, useCallback, useRef, memo } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { useShowroom } from '../../context/ShowroomContext';
+import { useConfirmDialog } from '../common/ConfirmDialog';
+import { HeaderActions } from '../layout/HeaderActions';
 import { VisitorRecord, Employee } from '../../types';
 import {
   Search,
@@ -21,16 +24,18 @@ import {
   Calendar,
   ChevronLeft,
   ChevronRight,
+  Users,
+  Eye,
 } from 'lucide-react';
+import { PageTitle } from '../layout/PageTitle';
+import { PeriodPicker, usePeriodFilter } from '../layout/PeriodPicker';
 
 interface VisitorsViewProps {
   onTagVisitor: (visitor: VisitorRecord) => void;
   onOpenQuickAdd: () => void;
 }
 
-type DayTab = 'today' | 'yesterday' | 'custom';
-
-const PAGE_SIZE = 25;
+const PAGE_SIZE = 10;
 
 const getIstDateStr = (offsetDays = 0): string => {
   const d = new Date();
@@ -119,6 +124,7 @@ const EXIT_LEVEL_STYLE: Record<ExitLevel, { text: string; border: string; badge:
 
 export const VisitorsView: React.FC<VisitorsViewProps> = ({ onTagVisitor, onOpenQuickAdd }) => {
   const { visitors, checkoutVisitor, undoVisitorExit, confirmVisitorExit, mergeVisitors, exportVisitorsCSV, clearAllVisitors, clearVisitorsForDay, deleteVisitor, markVisitorAsEmployee, employees, waitingConfig, activePurposes, purposeColorMap, ensureVisitorHistoryFrom } = useShowroom();
+  const { confirm } = useConfirmDialog();
   const slaCutoffSec = (waitingConfig?.slaCutoffMinutes || 15) * 60;
 
   // Row "⋮" menu (fixed-positioned so the scrolling table does not clip it)
@@ -145,16 +151,13 @@ export const VisitorsView: React.FC<VisitorsViewProps> = ({ onTagVisitor, onOpen
   const [isMerging, setIsMerging] = useState(false);
   const [mergeError, setMergeError] = useState<string | null>(null);
 
-  const [dayTab, setDayTab] = useState<DayTab>('today');
-  const [isCustomPickerOpen, setIsCustomPickerOpen] = useState(false);
-  const customPickerRef = useRef<HTMLDivElement>(null);
+  const [searchParams] = useSearchParams();
+  const { dateFilter, setDateFilter, customDateRange, setCustomDateRange } = usePeriodFilter();
   const [currentPage, setCurrentPage] = useState(1);
   const [searchQuery, setSearchQuery] = useState('');
   const [filterPurpose, setFilterPurpose] = useState<string>('all');
   const [filterSalesperson, setFilterSalesperson] = useState<string>('all');
   const [filterWaiting, setFilterWaiting] = useState<string>('all');
-  const [dateFrom, setDateFrom] = useState<string>('');
-  const [dateTo, setDateTo] = useState<string>('');
   const [checkoutNotification, setCheckoutNotification] = useState<string | null>(null);
   const [inspectedVisitor, setInspectedVisitor] = useState<VisitorRecord | null>(null);
   const [inspectedPhotoType, setInspectedPhotoType] = useState<'entry' | 'exit'>('entry');
@@ -190,59 +193,37 @@ export const VisitorsView: React.FC<VisitorsViewProps> = ({ onTagVisitor, onOpen
 
   const todayStr = getIstDateStr(0);
   const yesterdayStr = getIstDateStr(-1);
-
-  // Count visitors for Today and Yesterday tabs in a single pass
-  const { todayCount, yesterdayCount } = useMemo(() => {
-    let today = 0;
-    let yesterday = 0;
-    for (const v of visitors) {
-      if (!v.date || v.date === todayStr) today++;
-      else if (v.date === yesterdayStr) yesterday++;
-    }
-    return { todayCount: today, yesterdayCount: yesterday };
-  }, [visitors, todayStr, yesterdayStr]);
-
-  // Close Custom Range calendar popover on outside click or Escape
-  useEffect(() => {
-    if (!isCustomPickerOpen) return;
-    const onPointerDown = (e: MouseEvent) => {
-      if (customPickerRef.current && !customPickerRef.current.contains(e.target as Node)) {
-        setIsCustomPickerOpen(false);
-      }
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setIsCustomPickerOpen(false);
-    };
-    window.addEventListener('mousedown', onPointerDown);
-    window.addEventListener('keydown', onKey);
-    return () => {
-      window.removeEventListener('mousedown', onPointerDown);
-      window.removeEventListener('keydown', onKey);
-    };
-  }, [isCustomPickerOpen]);
+  const last7StartStr = getIstDateStr(-6);
+  const last30StartStr = getIstDateStr(-29);
 
   // The context fetches the last 30 days by default; a custom range reaching further back widens it.
   useEffect(() => {
-    if (dayTab === 'custom') ensureVisitorHistoryFrom(dateFrom || dateTo);
-  }, [dayTab, dateFrom, dateTo, ensureVisitorHistoryFrom]);
+    if (dateFilter === 'custom') ensureVisitorHistoryFrom(customDateRange.start || customDateRange.end);
+  }, [dateFilter, customDateRange.start, customDateRange.end, ensureVisitorHistoryFrom]);
 
-  // Scope visitors to the active Day Tab (Today by default, Yesterday, or Custom Range)
+  // Scope visitors to the active period (Today, Yesterday, 7 days, 30 days, or Custom Range)
   const dayScopedVisitors = useMemo(() => {
-    if (dayTab === 'today') {
+    if (dateFilter === 'today') {
       return visitors.filter((v) => !v.date || v.date === todayStr);
     }
-    if (dayTab === 'yesterday') {
+    if (dateFilter === 'yesterday') {
       return visitors.filter((v) => v.date === yesterdayStr);
     }
-    if (!dateFrom && !dateTo) {
+    if (dateFilter === 'last7') {
+      return visitors.filter((v) => !v.date || (v.date >= last7StartStr && v.date <= todayStr));
+    }
+    if (dateFilter === 'last30') {
+      return visitors.filter((v) => !v.date || (v.date >= last30StartStr && v.date <= todayStr));
+    }
+    if (!customDateRange.start && !customDateRange.end) {
       return [];
     }
     return visitors.filter((v) => {
-      if (dateFrom && (!v.date || v.date < dateFrom)) return false;
-      if (dateTo && (!v.date || v.date > dateTo)) return false;
+      if (customDateRange.start && (!v.date || v.date < customDateRange.start)) return false;
+      if (customDateRange.end && (!v.date || v.date > customDateRange.end)) return false;
       return true;
     });
-  }, [visitors, dayTab, todayStr, yesterdayStr, dateFrom, dateTo]);
+  }, [visitors, dateFilter, todayStr, yesterdayStr, last7StartStr, last30StartStr, customDateRange.start, customDateRange.end]);
 
   // Single-pass KPI & pill counts for the currently selected day/range
   const dayStats = useMemo(() => {
@@ -308,13 +289,16 @@ export const VisitorsView: React.FC<VisitorsViewProps> = ({ onTagVisitor, onOpen
   }, [employees]);
 
   // Extract unique salespeople for the selected day/range
-  const salespeople = useMemo(() => {
+  const staffFilterOptions = useMemo(() => {
     const set = new Set<string>();
+    for (const emp of employees) {
+      if (emp.name) set.add(emp.name);
+    }
     for (const v of dayScopedVisitors) {
       if (v.assignedSalesperson) set.add(v.assignedSalesperson);
     }
     return Array.from(set);
-  }, [dayScopedVisitors]);
+  }, [employees, dayScopedVisitors]);
 
   // Filter & sort visitors within the selected day/range
   const filteredVisitors = useMemo(() => {
@@ -324,12 +308,7 @@ export const VisitorsView: React.FC<VisitorsViewProps> = ({ onTagVisitor, onOpen
         if (q) {
           const matchesSearch =
             v.visitorId.toLowerCase().includes(q) ||
-            (v.notes && v.notes.toLowerCase().includes(q)) ||
-            (v.staffNotes && v.staffNotes.toLowerCase().includes(q)) ||
-            (v.customerName && v.customerName.toLowerCase().includes(q)) ||
-            (v.customerPhone && v.customerPhone.toLowerCase().includes(q)) ||
-            (v.assignedSalesperson && v.assignedSalesperson.toLowerCase().includes(q)) ||
-            (v.visitPurpose && v.visitPurpose.toLowerCase().includes(q));
+            (v.assignedSalesperson && v.assignedSalesperson.toLowerCase().includes(q));
           if (!matchesSearch) return false;
         }
 
@@ -356,16 +335,6 @@ export const VisitorsView: React.FC<VisitorsViewProps> = ({ onTagVisitor, onOpen
     return filteredVisitors.slice(start, start + PAGE_SIZE);
   }, [filteredVisitors, safePage]);
 
-  const handleDayTabChange = (tab: DayTab) => {
-    setDayTab(tab);
-    setCurrentPage(1);
-    if (tab !== 'custom') {
-      setIsCustomPickerOpen(false);
-    } else {
-      setIsCustomPickerOpen((prev) => (dayTab === 'custom' ? !prev : true));
-    }
-  };
-
   const handleInspectPhoto = useCallback((vis: VisitorRecord, type: 'entry' | 'exit') => {
     setInspectedVisitor(vis);
     setInspectedPhotoType(type);
@@ -381,15 +350,28 @@ export const VisitorsView: React.FC<VisitorsViewProps> = ({ onTagVisitor, onOpen
   const deleteVisitorRef = useRef(deleteVisitor);
   useEffect(() => { deleteVisitorRef.current = deleteVisitor; }, [deleteVisitor]);
   const handleDeleteVisitor = useCallback(async (vis: VisitorRecord) => {
-    if (!window.confirm(`Delete visitor ${vis.visitorId}${vis.date ? ` (${vis.date})` : ''} and its photos? This cannot be undone.`)) return;
+    const confirmed = await confirm({
+      title: 'Delete Visitor?',
+      message: `Delete visitor ${vis.visitorId}${vis.date ? ` (${vis.date})` : ''} and its photos? This cannot be undone.`,
+      confirmLabel: 'Delete',
+      cancelLabel: 'Cancel',
+      tone: 'danger',
+    });
+    if (!confirmed) return;
     const ok = await deleteVisitorRef.current(vis.id);
     setCheckoutNotification(ok ? `Visitor ${vis.visitorId} deleted.` : `Could not delete ${vis.visitorId}.`);
     setTimeout(() => setCheckoutNotification(null), 3000);
-  }, []);
+  }, [confirm]);
 
   const openClearDialog = () => {
     setClearMode('day');
-    setClearDay(dayTab === 'yesterday' ? yesterdayStr : dayTab === 'custom' && dateFrom && dateFrom === dateTo ? dateFrom : todayStr);
+    setClearDay(
+      dateFilter === 'yesterday'
+        ? yesterdayStr
+        : dateFilter === 'custom' && customDateRange.start && customDateRange.start === customDateRange.end
+        ? customDateRange.start
+        : todayStr,
+    );
     setClearError(null);
     setIsClearDialogOpen(true);
   };
@@ -514,7 +496,16 @@ export const VisitorsView: React.FC<VisitorsViewProps> = ({ onTagVisitor, onOpen
     {
       key: 'all', label: 'All visits', count: dayStats.total, tone: 'text-slate-900',
       bar: 'bg-slate-900', activeBg: 'bg-slate-50', active: !hasActiveFilters,
-      hint: dayTab === 'today' ? 'Today' : dayTab === 'yesterday' ? 'Yesterday' : 'Selected dates',
+      hint:
+        dateFilter === 'today'
+          ? 'Today'
+          : dateFilter === 'yesterday'
+          ? 'Yesterday'
+          : dateFilter === 'last7'
+          ? 'Last 7 days'
+          : dateFilter === 'last30'
+          ? 'Last 30 days'
+          : 'Selected dates',
       onClick: resetFilters,
     },
     {
@@ -544,17 +535,10 @@ export const VisitorsView: React.FC<VisitorsViewProps> = ({ onTagVisitor, onOpen
   ];
 
   return (
-    <div className="space-y-4 pb-12">
+    <div className="space-y-3 pb-6">
       {/* Header */}
-      <div className="page-header flex flex-col sm:flex-row sm:items-end justify-between gap-3">
-        <div className="min-w-0">
-          <h1 className="text-2xl font-bold font-['Outfit'] text-slate-900 tracking-tight">Visitors</h1>
-          <p className="text-sm text-slate-500 mt-0.5">
-            {dayTab === 'today'
-              ? `${dayStats.total} ${dayStats.total === 1 ? 'visit' : 'visits'} today, ${dayStats.unattendedWaiting} waiting for staff right now`
-              : `${dayStats.total} ${dayStats.total === 1 ? 'visit' : 'visits'} in this period`}
-          </p>
-        </div>
+      <div className="page-header flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <PageTitle icon={Users} title="Visitors" />
 
         <div className="flex flex-wrap items-center gap-2 shrink-0">
           {visitors.length > 0 && (
@@ -569,8 +553,8 @@ export const VisitorsView: React.FC<VisitorsViewProps> = ({ onTagVisitor, onOpen
           )}
           <button
             type="button"
-            onClick={exportVisitorsCSV}
-            className="px-3 py-2 bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 rounded-lg text-sm font-medium flex items-center gap-1.5 transition focus-visible:outline-2 focus-visible:outline-blue-600"
+            onClick={() => exportVisitorsCSV()}
+            className="px-3 py-2 bg-white hover:bg-blue-50 hover:border-blue-400 hover:text-blue-700 text-slate-700 border border-slate-300 rounded-lg text-sm font-medium flex items-center gap-1.5 transition focus-visible:outline-2 focus-visible:outline-blue-600"
           >
             <FileSpreadsheet className="w-4 h-4 text-slate-500" />
             Export CSV
@@ -583,6 +567,7 @@ export const VisitorsView: React.FC<VisitorsViewProps> = ({ onTagVisitor, onOpen
             <PlusCircle className="w-4 h-4" />
             Log walk-in
           </button>
+          <HeaderActions className="hidden lg:flex" />
         </div>
       </div>
 
@@ -598,7 +583,7 @@ export const VisitorsView: React.FC<VisitorsViewProps> = ({ onTagVisitor, onOpen
           <button
             role="menuitem"
             onClick={() => { const v = rowMenu.visitor; setRowMenu(null); onTagVisitor(v); }}
-            className="w-full flex items-center gap-2 px-3 py-2 text-left font-semibold text-slate-700 hover:bg-slate-50"
+            className="w-full flex items-center gap-2 px-3 py-2 text-left font-semibold text-slate-700 hover:bg-blue-50 hover:text-blue-700"
           >
             <Pencil className="w-3.5 h-3.5 text-slate-500" />
             Edit purpose &amp; staff
@@ -631,7 +616,7 @@ export const VisitorsView: React.FC<VisitorsViewProps> = ({ onTagVisitor, onOpen
               role="menuitem"
               onClick={() => { const v = rowMenu.visitor; setRowMenu(null); handleCheckout(v.id, v.visitorId); }}
               title="Mark customer exit"
-              className="w-full flex items-center gap-2 px-3 py-2 text-left font-semibold text-slate-700 hover:bg-slate-50"
+              className="w-full flex items-center gap-2 px-3 py-2 text-left font-semibold text-slate-700 hover:bg-blue-50 hover:text-blue-700"
             >
               <LogOut className="w-3.5 h-3.5 text-slate-500" />
               Mark as exited
@@ -647,7 +632,7 @@ export const VisitorsView: React.FC<VisitorsViewProps> = ({ onTagVisitor, onOpen
               setMergeTargetId('');
               setMergeError(null);
             }}
-            className="w-full flex items-center gap-2 px-3 py-2 text-left font-semibold text-slate-700 hover:bg-slate-50"
+            className="w-full flex items-center gap-2 px-3 py-2 text-left font-semibold text-slate-700 hover:bg-blue-50 hover:text-blue-700"
           >
             <Merge className="w-3.5 h-3.5 text-slate-500" />
             <span>
@@ -664,7 +649,7 @@ export const VisitorsView: React.FC<VisitorsViewProps> = ({ onTagVisitor, onOpen
               setStaffEmployeeId('');
               setStaffError(null);
             }}
-            className="w-full flex items-center gap-2 px-3 py-2 text-left font-semibold text-slate-700 hover:bg-slate-50"
+            className="w-full flex items-center gap-2 px-3 py-2 text-left font-semibold text-slate-700 hover:bg-blue-50 hover:text-blue-700"
           >
             <BadgeCheck className="w-3.5 h-3.5 text-slate-500" />
             <span>
@@ -955,7 +940,7 @@ export const VisitorsView: React.FC<VisitorsViewProps> = ({ onTagVisitor, onOpen
       )}
 
       {/* Long-wait notice: compact, names who is waiting, dismissible */}
-      {dayTab === 'today' && undismissedWaits.length > 0 && (
+      {dateFilter === 'today' && undismissedWaits.length > 0 && (
         <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-3.5 py-2.5 rounded-xl border border-amber-300 bg-amber-50 text-amber-900 text-xs">
           <Clock className="w-4 h-4 text-amber-600 shrink-0" />
           <span className="font-semibold">
@@ -1001,7 +986,7 @@ export const VisitorsView: React.FC<VisitorsViewProps> = ({ onTagVisitor, onOpen
             aria-pressed={cell.active}
             onClick={cell.onClick}
             className={`relative text-left px-4 py-3 transition focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-blue-600 ${
-              cell.active ? cell.activeBg : 'hover:bg-slate-50'
+              cell.active ? cell.activeBg : 'hover:bg-blue-50/70'
             } ${cell.key === 'all' ? 'col-span-2 sm:col-span-1' : ''}`}
           >
             <span className={`absolute inset-x-0 top-0 h-0.5 ${cell.active ? cell.bar : 'bg-transparent'}`} />
@@ -1016,91 +1001,13 @@ export const VisitorsView: React.FC<VisitorsViewProps> = ({ onTagVisitor, onOpen
 
       {/* Toolbar: period, search, filters */}
       <div className="flex flex-col lg:flex-row lg:items-center gap-2.5">
-        <div className="inline-flex items-center p-0.5 rounded-lg bg-slate-100 border border-slate-200 text-sm shrink-0 self-start">
-          {(['today', 'yesterday'] as const).map((tab) => (
-            <button
-              key={tab}
-              type="button"
-              aria-pressed={dayTab === tab}
-              onClick={() => handleDayTabChange(tab)}
-              className={`px-3 py-1.5 rounded-md font-medium transition whitespace-nowrap focus-visible:outline-2 focus-visible:outline-blue-600 ${
-                dayTab === tab ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              {tab === 'today' ? 'Today' : 'Yesterday'}
-              <span className="ml-1.5 text-slate-400 tabular-nums">{tab === 'today' ? todayCount : yesterdayCount}</span>
-            </button>
-          ))}
-          <div className="relative" ref={customPickerRef}>
-            <button
-              type="button"
-              onClick={() => handleDayTabChange('custom')}
-              aria-expanded={isCustomPickerOpen}
-              aria-haspopup="dialog"
-              className={`px-3 py-1.5 rounded-md font-medium transition flex items-center gap-1.5 whitespace-nowrap focus-visible:outline-2 focus-visible:outline-blue-600 ${
-                dayTab === 'custom' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              <Calendar className="w-3.5 h-3.5" />
-              {dayTab === 'custom' && (dateFrom || dateTo) ? `${dateFrom || '…'} to ${dateTo || '…'}` : 'Pick dates'}
-            </button>
-
-              {isCustomPickerOpen && (
-                <div
-                  role="dialog"
-                  aria-label="Select custom date range"
-                  className="absolute left-0 top-full mt-2 z-30 w-72 bg-white rounded-2xl border border-slate-200 shadow-xl p-3.5 space-y-3"
-                >
-                  <div className="flex items-center justify-between">
-                    <span className="text-sm font-semibold text-slate-700">Choose dates</span>
-                    {(dateFrom || dateTo) && (
-                      <button
-                        type="button"
-                        onClick={() => { setDateFrom(''); setDateTo(''); setCurrentPage(1); }}
-                        className="text-[11px] font-semibold text-rose-600 hover:text-rose-700"
-                      >
-                        Clear
-                      </button>
-                    )}
-                  </div>
-                  <div className="grid grid-cols-1 gap-2.5">
-                    <label className="block space-y-1">
-                      <span className="text-[11px] font-semibold text-slate-600 block">From</span>
-                      <input
-                        type="date"
-                        value={dateFrom}
-                        max={dateTo || todayStr}
-                        onChange={(e) => { setDateFrom(e.target.value); setCurrentPage(1); }}
-                        aria-label="From date"
-                        className="w-full px-2.5 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:border-blue-600 outline-none font-semibold text-slate-700"
-                      />
-                    </label>
-                    <label className="block space-y-1">
-                      <span className="text-[11px] font-semibold text-slate-600 block">To</span>
-                      <input
-                        type="date"
-                        value={dateTo}
-                        min={dateFrom || undefined}
-                        max={todayStr}
-                        onChange={(e) => { setDateTo(e.target.value); setCurrentPage(1); }}
-                        aria-label="To date"
-                        className="w-full px-2.5 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:border-blue-600 outline-none font-semibold text-slate-700"
-                      />
-                    </label>
-                  </div>
-                  <div className="flex items-center justify-end pt-1">
-                    <button
-                      type="button"
-                      onClick={() => setIsCustomPickerOpen(false)}
-                      className="px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold transition"
-                    >
-                      Done
-                    </button>
-                  </div>
-                </div>
-              )}
-            </div>
-        </div>
+        <PeriodPicker
+          dateFilter={dateFilter}
+          setDateFilter={setDateFilter}
+          customDateRange={customDateRange}
+          setCustomDateRange={setCustomDateRange}
+          onChange={() => setCurrentPage(1)}
+        />
 
         <div className="flex-1 relative min-w-0">
           <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -1108,8 +1015,8 @@ export const VisitorsView: React.FC<VisitorsViewProps> = ({ onTagVisitor, onOpen
             type="search"
             value={searchQuery}
             onChange={(e) => { setSearchQuery(e.target.value); setCurrentPage(1); }}
-            placeholder="Search visitor ID, staff, purpose or notes"
-            aria-label="Search visitors"
+            placeholder="Search by Visitor ID or Staff name"
+            aria-label="Search visitors by Visitor ID or Staff name"
             className="w-full pl-9 pr-8 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:border-blue-600 focus:ring-2 focus:ring-blue-100 outline-none transition"
           />
           {searchQuery && (
@@ -1137,19 +1044,17 @@ export const VisitorsView: React.FC<VisitorsViewProps> = ({ onTagVisitor, onOpen
               <option key={p.id} value={p.label}>{p.label}</option>
             ))}
           </select>
-          {(salespeople.length > 0 || filterSalesperson !== 'all') && (
-            <select
-              value={filterSalesperson}
-              onChange={(e) => { setFilterSalesperson(e.target.value); setCurrentPage(1); }}
-              aria-label="Filter by staff member"
-              className={`px-2.5 py-2 text-sm bg-white border rounded-lg focus:border-blue-600 outline-none text-slate-700 ${filterSalesperson !== 'all' ? 'border-blue-500' : 'border-slate-300'}`}
-            >
-              <option value="all">Any staff</option>
-              {salespeople.map((sp) => (
-                <option key={sp} value={sp}>{sp}</option>
-              ))}
-            </select>
-          )}
+          <select
+            value={filterSalesperson}
+            onChange={(e) => { setFilterSalesperson(e.target.value); setCurrentPage(1); }}
+            aria-label="Search by Staff"
+            className={`px-2.5 py-2 text-sm bg-white border rounded-lg focus:border-blue-600 outline-none text-slate-700 ${filterSalesperson !== 'all' ? 'border-blue-500' : 'border-slate-300'}`}
+          >
+            <option value="all">Search by Staff</option>
+            {staffFilterOptions.map((sp) => (
+              <option key={sp} value={sp}>{sp}</option>
+            ))}
+          </select>
           {hasActiveFilters && (
             <button
               type="button"
@@ -1165,17 +1070,17 @@ export const VisitorsView: React.FC<VisitorsViewProps> = ({ onTagVisitor, onOpen
       {/* Main Table */}
       <div className="bg-white rounded-xl border border-slate-200 overflow-hidden">
         <div className="overflow-auto max-h-[72vh]">
-          <table className="w-full min-w-[860px] text-left text-sm">
+          <table className="w-full min-w-[780px] text-left text-sm">
             <thead className="sticky top-0 z-10 bg-slate-50 border-b border-slate-200 text-xs font-medium text-slate-500">
               <tr>
-                <th scope="col" className="py-2.5 px-4 font-medium">Visitor</th>
-                <th scope="col" className="py-2.5 px-3 font-medium">Status</th>
-                <th scope="col" className="py-2.5 px-3 font-medium">Purpose</th>
-                <th scope="col" className="py-2.5 px-3 font-medium">Staff</th>
-                <th scope="col" className="py-2.5 px-3 font-medium text-right">Time inside</th>
-                <th scope="col" className="py-2.5 px-3 font-medium">Zone</th>
-                <th scope="col" className="py-2.5 px-3 font-medium">Staff notes</th>
-                <th scope="col" className="py-2.5 px-4"><span className="sr-only">Actions</span></th>
+                <th scope="col" className="py-2 px-3.5 font-medium">Visitor</th>
+                <th scope="col" className="py-2 px-2.5 font-medium">Status</th>
+                <th scope="col" className="py-2 px-2.5 font-medium">Purpose</th>
+                <th scope="col" className="py-2 px-2.5 font-medium">Staff</th>
+                <th scope="col" className="py-2 px-2.5 font-medium text-right">Time inside</th>
+                <th scope="col" className="py-2 px-2.5 font-medium">Zone</th>
+                <th scope="col" className="py-2 px-2.5 font-medium">Staff notes</th>
+                <th scope="col" className="py-2 px-3.5 text-right font-medium">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 bg-white">
@@ -1183,15 +1088,15 @@ export const VisitorsView: React.FC<VisitorsViewProps> = ({ onTagVisitor, onOpen
                 <tr>
                   <td colSpan={8} className="py-14 text-center text-slate-400">
                     <p className="text-sm font-semibold text-slate-600">
-                      {dayTab === 'custom' && !dateFrom && !dateTo
+                      {dateFilter === 'custom' && !customDateRange.start && !customDateRange.end
                         ? 'Select a custom date range'
                         : dayScopedVisitors.length === 0
-                        ? `No visitors recorded for ${dayTab === 'today' ? 'today' : dayTab === 'yesterday' ? 'yesterday' : 'the selected date range'}`
+                        ? `No visitors recorded for ${dateFilter === 'today' ? 'today' : dateFilter === 'yesterday' ? 'yesterday' : dateFilter === 'last7' ? 'the last 7 days' : dateFilter === 'last30' ? 'the last 30 days' : 'the selected date range'}`
                         : 'No visitor records match your filters'}
                     </p>
                     <p className="text-xs text-slate-500 mt-1">
-                      {dayTab === 'custom' && !dateFrom && !dateTo
-                        ? 'Use the calendar in Custom Range above to pick a start or end date.'
+                      {dateFilter === 'custom' && !customDateRange.start && !customDateRange.end
+                        ? 'Use the calendar in Custom above to pick a start or end date.'
                         : dayScopedVisitors.length === 0
                         ? 'Switch tabs above or adjust the date range to view other days.'
                         : 'Try resetting search keywords or filters.'}
@@ -1216,8 +1121,9 @@ export const VisitorsView: React.FC<VisitorsViewProps> = ({ onTagVisitor, onOpen
                     purposeColor={vis.visitPurpose ? (purposeColorMap[vis.visitPurpose] || '#94a3b8') : '#94a3b8'}
                     onInspectPhoto={handleInspectPhoto}
                     onTagVisitor={onTagVisitor}
+                    onDeleteVisitor={handleDeleteVisitor}
                     onOpenRowMenu={handleOpenRowMenu}
-                    showDate={dayTab === 'custom'}
+                    showDate={dateFilter !== 'today' && dateFilter !== 'yesterday'}
                   />
                 ))
               )}
@@ -1235,7 +1141,7 @@ export const VisitorsView: React.FC<VisitorsViewProps> = ({ onTagVisitor, onOpen
                 type="button"
                 onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
                 disabled={safePage <= 1}
-                className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 disabled:opacity-40 disabled:cursor-not-allowed font-semibold flex items-center gap-1 transition"
+                className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-blue-50 hover:border-blue-400 hover:text-blue-700 disabled:opacity-40 disabled:cursor-not-allowed font-semibold flex items-center gap-1 transition"
               >
                 <ChevronLeft className="w-3.5 h-3.5" />
                 Prev
@@ -1247,7 +1153,7 @@ export const VisitorsView: React.FC<VisitorsViewProps> = ({ onTagVisitor, onOpen
                 type="button"
                 onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
                 disabled={safePage >= totalPages}
-                className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 disabled:opacity-40 disabled:cursor-not-allowed font-semibold flex items-center gap-1 transition"
+                className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-blue-50 hover:border-blue-400 hover:text-blue-700 disabled:opacity-40 disabled:cursor-not-allowed font-semibold flex items-center gap-1 transition"
               >
                 Next
                 <ChevronRight className="w-3.5 h-3.5" />
@@ -1601,6 +1507,7 @@ interface VisitorRowProps {
   showDate: boolean;
   onInspectPhoto: (vis: VisitorRecord, type: 'entry' | 'exit') => void;
   onTagVisitor: (vis: VisitorRecord) => void;
+  onDeleteVisitor: (vis: VisitorRecord) => void;
   onOpenRowMenu: (vis: VisitorRecord, rect: DOMRect) => void;
 }
 
@@ -1610,7 +1517,7 @@ const formatMinutes = (m: number) => {
   return `${Math.floor(m / 60)} h ${m % 60} min`;
 };
 
-const VisitorRow = memo<VisitorRowProps>(({ vis, assignedRep, purposeColor, showDate, onInspectPhoto, onTagVisitor, onOpenRowMenu }) => {
+const VisitorRow = memo<VisitorRowProps>(({ vis, assignedRep, purposeColor, showDate, onInspectPhoto, onTagVisitor, onDeleteVisitor, onOpenRowMenu }) => {
   const exitVerdict = getExitVerdict(vis);
   // Staff should look at flagged exits and at every best guess (picked by elimination).
   const showReviewDot = needsExitReview(vis) || exitVerdict?.level === 'guess';
@@ -1621,15 +1528,15 @@ const VisitorRow = memo<VisitorRowProps>(({ vis, assignedRep, purposeColor, show
   const zones = vis.zoneDwell ? Object.entries(vis.zoneDwell) : [];
 
   return (
-    <tr className={`group hover:bg-slate-50 transition-colors ${overLimitNow ? 'bg-red-50/60' : ''}`}>
-      <td className={`py-2.5 px-4 border-l-2 ${overLimitNow ? 'border-l-red-600' : waitingNow ? 'border-l-amber-400' : 'border-l-transparent'}`}>
-        <div className="flex items-center gap-3">
+    <tr className={`group hover:bg-blue-50/70 transition-colors ${overLimitNow ? 'bg-red-50/60' : ''}`}>
+      <td className={`py-2 px-3.5 border-l-2 ${overLimitNow ? 'border-l-red-600' : waitingNow ? 'border-l-amber-400' : 'border-l-transparent'}`}>
+        <div className="flex items-center gap-2.5">
           <div className="relative shrink-0">
             <button
               type="button"
               disabled={!hasPhoto}
               onClick={() => onInspectPhoto(vis, 'entry')}
-              className="block w-10 h-12 overflow-hidden rounded-md bg-slate-200 ring-1 ring-slate-300 enabled:hover:ring-2 enabled:hover:ring-blue-500 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 disabled:cursor-default"
+              className="block w-9 h-10 overflow-hidden rounded-md bg-slate-200 ring-1 ring-slate-300 enabled:hover:ring-2 enabled:hover:ring-blue-500 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 disabled:cursor-default"
               aria-label={hasPhoto ? `Open photos of ${vis.visitorId}` : `No photo for ${vis.visitorId}`}
             >
               {vis.avatarUrl ? (
@@ -1734,11 +1641,11 @@ const VisitorRow = memo<VisitorRowProps>(({ vis, assignedRep, purposeColor, show
         )}
       </td>
 
-      <td className="py-2.5 px-3 text-right tabular-nums text-slate-700 whitespace-nowrap">
+      <td className="py-2 px-2.5 text-right tabular-nums text-slate-700 whitespace-nowrap">
         {formatMinutes(vis.durationMinutes)}
       </td>
 
-      <td className="py-2.5 px-3">
+      <td className="py-2 px-2.5">
         <span className="text-slate-800 block">{vis.zoneEntered || 'Showroom'}</span>
         {zones.length > 1 && (
           <span
@@ -1750,18 +1657,38 @@ const VisitorRow = memo<VisitorRowProps>(({ vis, assignedRep, purposeColor, show
         )}
       </td>
 
-      <td className="py-2.5 px-3 text-slate-600 max-w-[200px] truncate" title={vis.staffNotes || undefined}>
+      <td className="py-2 px-2.5 text-slate-600 max-w-[180px] truncate" title={vis.staffNotes || undefined}>
         {vis.staffNotes || <span className="text-slate-300">None</span>}
       </td>
 
-      <td className="py-2.5 px-4">
+      <td className="py-2 px-3.5">
         <div className="flex items-center justify-end gap-1">
           <button
             type="button"
-            onClick={() => onTagVisitor(vis)}
-            className="px-2.5 py-1 rounded-md text-sm font-medium text-slate-700 border border-slate-300 bg-white hover:bg-slate-50 hover:border-slate-400 transition focus-visible:outline-2 focus-visible:outline-blue-600"
+            onClick={() => onInspectPhoto(vis, 'entry')}
+            title="View visitor"
+            aria-label={`View ${vis.visitorId}`}
+            className="p-1.5 rounded-md text-slate-600 border border-slate-200 bg-white hover:bg-blue-50 hover:border-blue-400 hover:text-blue-700 transition focus-visible:outline-2 focus-visible:outline-blue-600"
           >
-            {vis.visitPurpose ? 'Edit' : 'Tag'}
+            <Eye className="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={() => onTagVisitor(vis)}
+            title={vis.visitPurpose ? 'Edit visit' : 'Tag visit'}
+            aria-label={`Edit ${vis.visitorId}`}
+            className="p-1.5 rounded-md text-slate-600 border border-slate-200 bg-white hover:bg-blue-50 hover:border-blue-400 hover:text-blue-700 transition focus-visible:outline-2 focus-visible:outline-blue-600"
+          >
+            <Pencil className="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={() => onDeleteVisitor(vis)}
+            title="Delete visitor"
+            aria-label={`Delete ${vis.visitorId}`}
+            className="p-1.5 rounded-md text-slate-600 border border-slate-200 bg-white hover:bg-red-50 hover:border-red-300 hover:text-red-700 transition focus-visible:outline-2 focus-visible:outline-red-600"
+          >
+            <Trash2 className="w-3.5 h-3.5" />
           </button>
           <button
             type="button"
@@ -1771,7 +1698,7 @@ const VisitorRow = memo<VisitorRowProps>(({ vis, assignedRep, purposeColor, show
             }}
             aria-label={`More actions for ${vis.visitorId}${showReviewDot ? ' (exit needs checking)' : ''}`}
             aria-haspopup="menu"
-            className="relative p-1.5 rounded-md text-slate-500 hover:bg-slate-100 hover:text-slate-800 transition focus-visible:outline-2 focus-visible:outline-blue-600"
+            className="relative p-1.5 rounded-md text-slate-500 hover:bg-blue-50 hover:text-blue-700 transition focus-visible:outline-2 focus-visible:outline-blue-600"
           >
             <MoreVertical className="w-4 h-4" />
             {showReviewDot && (

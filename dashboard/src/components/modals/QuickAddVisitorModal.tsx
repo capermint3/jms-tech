@@ -18,35 +18,48 @@ export const QuickAddVisitorModal: React.FC<QuickAddVisitorModalProps> = ({ isOp
   const [customerName, setCustomerName] = useState<string>('');
   const [customerPhone, setCustomerPhone] = useState<string>('');
   const [phoneError, setPhoneError] = useState<string | null>(null);
-  const [zone, setZone] = useState<'Main Showroom' | 'Display Area' | 'Test Track' | 'Customer Lounge' | 'Service Bay'>(
-    'Main Showroom'
-  );
+  type ZoneOption = 'Main Showroom' | 'Display Area' | 'Test Track' | 'Customer Lounge' | 'Service Bay';
+  const [zone, setZone] = useState<ZoneOption | ''>('');
   const [success, setSuccess] = useState(false);
+
+  const resetForm = () => {
+    setPurpose('');
+    setSalesperson('');
+    setNotes('');
+    setCustomerName('');
+    setCustomerPhone('');
+    setPhoneError(null);
+    setZone('');
+    setSuccess(false);
+  };
+
+  const handleClose = () => {
+    resetForm();
+    onClose();
+  };
 
   if (!isOpen) return null;
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (!purpose || !customerName.trim() || !zone) return;
     const err = customerPhoneError(customerPhone);
     if (err) {
       setPhoneError(err);
       return;
     }
     addNewVisitor({
-      visitPurpose: purpose ? (purpose as VisitPurpose) : null,
+      visitPurpose: purpose as VisitPurpose,
       assignedSalesperson: purpose ? salesperson : null,
       staffNotes: notes.trim() || null,
-      customerName: customerName.trim() || null,
+      customerName: customerName.trim(),
       customerPhone: customerPhone.trim() || null,
-      zoneEntered: zone,
+      zoneEntered: zone as ZoneOption,
     });
 
     setSuccess(true);
     setTimeout(() => {
-      setSuccess(false);
-      setCustomerName('');
-      setCustomerPhone('');
-      setPhoneError(null);
+      resetForm();
       onClose();
     }, 600);
   };
@@ -55,8 +68,10 @@ export const QuickAddVisitorModal: React.FC<QuickAddVisitorModalProps> = ({ isOp
     <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4 z-50 animate-fadeIn">
       <div className="bg-white rounded-3xl max-w-md w-full p-6 sm:p-7 shadow-2xl border border-slate-200/80 relative">
         <button
-          onClick={onClose}
-          className="absolute top-5 right-5 p-2 text-slate-400 hover:text-slate-600 rounded-xl hover:bg-slate-100 transition"
+          type="button"
+          onClick={handleClose}
+          aria-label="Close"
+          className="absolute top-5 right-5 p-2 text-slate-400 hover:text-blue-700 rounded-xl hover:bg-blue-50 transition"
         >
           <X className="w-5 h-5" />
         </button>
@@ -82,14 +97,15 @@ export const QuickAddVisitorModal: React.FC<QuickAddVisitorModalProps> = ({ isOp
             {/* Purpose */}
             <div>
               <label className="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1.5">
-                Visit Purpose (Optional)
+                Visit Purpose <span className="text-rose-600">*</span>
               </label>
               <select
                 value={purpose}
                 onChange={(e) => setPurpose(e.target.value as VisitPurpose)}
+                required
                 className="w-full px-3.5 py-2.5 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:border-blue-600 focus:ring-2 focus:ring-blue-100 outline-none transition font-semibold text-slate-800"
               >
-                <option value="">Leave Untagged (Tag Later)</option>
+                <option value="">Select visit purpose</option>
                 {activePurposes.map((p) => (
                   <option key={p.id} value={p.label}>
                     {p.label}
@@ -122,32 +138,37 @@ export const QuickAddVisitorModal: React.FC<QuickAddVisitorModalProps> = ({ isOp
             {/* Customer contact, for lead follow-up */}
             <div>
               <label className="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1.5">
-                Customer Contact (Optional)
+                Customer Contact <span className="text-rose-600">*</span>
               </label>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <input
                   type="text"
                   value={customerName}
                   onChange={(e) => setCustomerName(e.target.value)}
-                  maxLength={100}
+                  maxLength={50}
+                  required
                   autoComplete="off"
                   aria-label="Customer name"
-                  placeholder="Customer name"
+                  placeholder="Customer name *"
                   className="w-full px-3.5 py-2.5 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:border-blue-600 focus:ring-2 focus:ring-blue-100 outline-none transition font-medium text-slate-800"
                 />
                 <input
                   type="tel"
-                  inputMode="tel"
+                  inputMode="numeric"
+                  pattern="[0-9]*"
                   value={customerPhone}
-                  onChange={(e) => { setCustomerPhone(e.target.value); setPhoneError(null); }}
-                  maxLength={20}
+                  onChange={(e) => {
+                    const digitsOnly = e.target.value.replace(/\D/g, '');
+                    setCustomerPhone(digitsOnly);
+                    setPhoneError(null);
+                  }}
+                  maxLength={15}
                   autoComplete="off"
-                  aria-label="Customer phone"
+                  aria-label="Customer phone (optional)"
                   aria-invalid={!!phoneError}
-                  placeholder="Phone number"
-                  className={`w-full px-3.5 py-2.5 text-xs bg-slate-50 border rounded-xl focus:bg-white focus:ring-2 outline-none transition font-medium text-slate-800 ${
-                    phoneError ? 'border-rose-400 focus:border-rose-500 focus:ring-rose-100' : 'border-slate-200 focus:border-blue-600 focus:ring-blue-100'
-                  }`}
+                  placeholder="Phone number (Optional)"
+                  className={`w-full px-3.5 py-2.5 text-xs bg-slate-50 border rounded-xl focus:bg-white focus:ring-2 outline-none transition font-medium text-slate-800 ${phoneError ? 'border-rose-400 focus:border-rose-500 focus:ring-rose-100' : 'border-slate-200 focus:border-blue-600 focus:ring-blue-100'
+                    }`}
                 />
               </div>
               {phoneError && <p className="text-[11px] text-rose-600 font-semibold mt-1.5">{phoneError}</p>}
@@ -156,13 +177,15 @@ export const QuickAddVisitorModal: React.FC<QuickAddVisitorModalProps> = ({ isOp
             {/* Zone */}
             <div>
               <label className="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1.5">
-                Initial Zone Entered
+                Initial Zone Entered <span className="text-rose-600">*</span>
               </label>
               <select
                 value={zone}
-                onChange={(e) => setZone(e.target.value as any)}
+                onChange={(e) => setZone(e.target.value as ZoneOption | '')}
+                required
                 className="w-full px-3.5 py-2.5 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:border-blue-600 focus:ring-2 focus:ring-blue-100 outline-none transition font-semibold text-slate-800"
               >
+                <option value="">Select initial zone</option>
                 <option value="Main Showroom">Main Showroom</option>
                 <option value="Display Area">Scooter & Bike Display Floor</option>
                 <option value="Test Track">Test Ride Track / Staging Area</option>
@@ -173,15 +196,19 @@ export const QuickAddVisitorModal: React.FC<QuickAddVisitorModalProps> = ({ isOp
 
             {/* Notes */}
             <div>
-              <label className="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1.5">
-                Visitor Notes
-              </label>
-              <input
-                type="text"
+              <div className="flex items-center justify-between mb-1.5">
+                <label className="block text-xs font-bold uppercase tracking-wider text-slate-600">
+                  Visitor Notes
+                </label>
+                <span className="text-[11px] text-slate-400 tabular-nums">{notes.length}/500</span>
+              </div>
+              <textarea
+                rows={3}
                 value={notes}
                 onChange={(e) => setNotes(e.target.value)}
+                maxLength={500}
                 placeholder="e.g. Inquired about Activa 6G anniversary edition"
-                className="w-full px-3.5 py-2.5 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:border-blue-600 focus:ring-2 focus:ring-blue-100 outline-none transition font-medium text-slate-800"
+                className="w-full px-3.5 py-2.5 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:border-blue-600 focus:ring-2 focus:ring-blue-100 outline-none transition resize-none font-medium text-slate-800"
               />
             </div>
 
@@ -189,14 +216,16 @@ export const QuickAddVisitorModal: React.FC<QuickAddVisitorModalProps> = ({ isOp
             <div className="flex gap-2.5 pt-2">
               <button
                 type="button"
-                onClick={onClose}
-                className="flex-1 py-2.5 bg-white hover:bg-slate-50 text-slate-700 font-bold rounded-xl text-xs border border-slate-300 transition shadow-2xs active:scale-95"
+                onClick={resetForm}
+                disabled={!purpose && !salesperson && !customerName && !customerPhone && !notes && !zone}
+                className="flex-1 py-2.5 bg-white enabled:hover:bg-blue-50 enabled:hover:border-blue-400 enabled:hover:text-blue-700 disabled:opacity-50 disabled:cursor-not-allowed text-slate-700 font-bold rounded-xl text-xs border border-slate-300 transition shadow-2xs enabled:active:scale-95"
               >
-                Cancel
+                Reset
               </button>
               <button
                 type="submit"
-                className="flex-1 py-2.5 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white font-bold rounded-xl text-xs border border-blue-400/30 shadow-md shadow-blue-500/20 active:scale-95 transition"
+                disabled={!purpose || !customerName.trim() || !zone}
+                className="flex-1 py-2.5 bg-gradient-to-r from-blue-600 to-indigo-600 enabled:hover:from-blue-700 enabled:hover:to-indigo-700 disabled:opacity-50 disabled:cursor-not-allowed text-white font-bold rounded-xl text-xs border border-blue-400/30 shadow-md shadow-blue-500/20 enabled:active:scale-95 transition"
               >
                 Confirm Entry
               </button>

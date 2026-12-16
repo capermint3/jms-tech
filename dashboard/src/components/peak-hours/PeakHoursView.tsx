@@ -1,7 +1,8 @@
 import React, { useMemo, useState } from 'react';
 import { useShowroom } from '../../context/ShowroomContext';
 import { PageTitle } from '../layout/PageTitle';
-import { PeriodPicker } from '../layout/PeriodPicker';
+import { PeriodPicker, usePeriodFilter } from '../layout/PeriodPicker';
+import { HeaderActions } from '../layout/HeaderActions';
 import { Info, TrendingUp, Users } from 'lucide-react';
 
 /** Hour slots in the context start at 9 AM, one per hour. */
@@ -18,7 +19,12 @@ const DAY_PARTS = [
 const T = 'transition-[border-color,background-color,box-shadow,color] duration-200 ease-out';
 
 export const PeakHoursView: React.FC = () => {
-  const { metrics, dateFilter, customDateRange } = useShowroom();
+  const { getMetricsForPeriod } = useShowroom();
+  const { dateFilter, setDateFilter, customDateRange, setCustomDateRange } = usePeriodFilter();
+  const metrics = useMemo(
+    () => getMetricsForPeriod(dateFilter, customDateRange),
+    [getMetricsForPeriod, dateFilter, customDateRange],
+  );
 
   const [compare, setCompare] = useState(false);
   const [pickedIdx, setPickedIdx] = useState<number | null>(null);
@@ -77,14 +83,19 @@ export const PeakHoursView: React.FC = () => {
   };
 
   return (
-    <div className="space-y-4 pb-12">
+    <div className="space-y-3 pb-6">
       <div className="page-header flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <PageTitle
-          icon={TrendingUp}
-          title="Peak hours"
-          subtitle={busiestIdx >= 0 ? `Busiest ${periodText}: ${slotRange(busiestIdx)}` : `No visitors ${periodText} yet`}
-        />
-        <PeriodPicker onChange={() => setPickedIdx(null)} />
+        <PageTitle icon={TrendingUp} title="Peak hours" />
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <PeriodPicker
+            dateFilter={dateFilter}
+            setDateFilter={setDateFilter}
+            customDateRange={customDateRange}
+            setCustomDateRange={setCustomDateRange}
+            onChange={() => setPickedIdx(null)}
+          />
+          <HeaderActions className="hidden lg:flex" />
+        </div>
       </div>
 
       {/* Busiest hour banner */}

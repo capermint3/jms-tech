@@ -1,8 +1,9 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Routes, Route, Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { ShowroomProvider } from './context/ShowroomContext';
 import { ErrorBoundary } from './components/common/ErrorBoundary';
+import { ConfirmDialogProvider } from './components/common/ConfirmDialog';
 import { AuthPage } from './components/auth/AuthPage';
 import { Sidebar, ActiveTab } from './components/layout/Sidebar';
 import { Navbar } from './components/layout/Navbar';
@@ -18,7 +19,7 @@ import { QuickAddVisitorModal } from './components/modals/QuickAddVisitorModal';
 import { VisitorRecord } from './types';
 
 const VALID_TABS: ActiveTab[] = [
-  'overview',
+  'dashboard',
   'visitors',
   'attendance',
   'peak-hours',
@@ -32,18 +33,14 @@ const DashboardContent: React.FC = () => {
   const location = useLocation();
   const navigate = useNavigate();
   const pathTab = location.pathname.replace(/^\//, '').split('/')[0] as ActiveTab;
-  const activeTab: ActiveTab = VALID_TABS.includes(pathTab) ? pathTab : 'overview';
-  // Keep only shared analytics period params (?range, ?from, ?to) when switching pages
-  const setActiveTab = (tab: ActiveTab) => {
-    const current = new URLSearchParams(location.search);
-    const preserved = new URLSearchParams();
-    for (const key of ['range', 'from', 'to']) {
-      const val = current.get(key);
-      if (val) preserved.set(key, val);
-    }
-    const qs = preserved.toString();
-    navigate({ pathname: `/${tab}`, search: qs ? `?${qs}` : '' });
+  const activeTab: ActiveTab = VALID_TABS.includes(pathTab) ? pathTab : 'dashboard';
+  const setActiveTab = (tab: ActiveTab, query?: string) => {
+    navigate({ pathname: `/${tab}`, search: query ? `?${query}` : '' });
   };
+
+  useEffect(() => {
+    window.scrollTo({ top: 0, left: 0, behavior: 'auto' });
+  }, [location.pathname]);
   const [isMobileOpen, setIsMobileOpen] = useState(false);
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
 
@@ -85,21 +82,22 @@ const DashboardContent: React.FC = () => {
       />
 
       {/* Main Content Area (Offset by sidebar width on desktop) */}
-      <div className={`flex-1 flex flex-col min-w-0 transition-[padding] duration-300 ease-in-out ${isSidebarCollapsed ? 'lg:pl-20' : 'lg:pl-72'}`}>
+      <div className={`flex-1 flex flex-col min-w-0 transition-[padding] duration-300 ease-in-out ${isSidebarCollapsed ? 'lg:pl-16' : 'lg:pl-56'}`}>
         <Navbar
           onToggleMobileSidebar={() => setIsMobileOpen(true)}
           onNavigateTab={(tab) => setActiveTab(tab)}
         />
 
-        <main className="flex-1 p-4 sm:p-6 lg:p-8 w-full">
+        <main className="flex-1 p-3 sm:p-4 lg:p-5 w-full">
           <Routes>
-            <Route path="/login" element={<Navigate to={{ pathname: '/overview', search: location.search }} replace />} />
-            <Route path="/" element={<Navigate to={{ pathname: '/overview', search: location.search }} replace />} />
+            <Route path="/login" element={<Navigate to={{ pathname: '/dashboard', search: location.search }} replace />} />
+            <Route path="/" element={<Navigate to={{ pathname: '/dashboard', search: location.search }} replace />} />
+            <Route path="/overview" element={<Navigate to={{ pathname: '/dashboard', search: location.search }} replace />} />
             <Route
-              path="/overview"
+              path="/dashboard"
               element={
                 <OverviewView
-                  onNavigateTab={(tab) => setActiveTab(tab)}
+                  onNavigateTab={(tab, query) => setActiveTab(tab, query)}
                   onTagVisitor={(vis) => setSelectedVisitorForTag(vis)}
                   onOpenQuickAdd={() => setIsQuickAddOpen(true)}
                 />
@@ -122,7 +120,7 @@ const DashboardContent: React.FC = () => {
             />
             <Route path="/reports" element={<ReportsView />} />
             <Route path="/settings" element={<SettingsView />} />
-            <Route path="*" element={<Navigate to="/overview" replace />} />
+            <Route path="*" element={<Navigate to="/dashboard" replace />} />
           </Routes>
         </main>
       </div>
@@ -146,7 +144,9 @@ export function App() {
     <ErrorBoundary>
       <AuthProvider>
         <ShowroomProvider>
-          <DashboardContent />
+          <ConfirmDialogProvider>
+            <DashboardContent />
+          </ConfirmDialogProvider>
         </ShowroomProvider>
       </AuthProvider>
     </ErrorBoundary>

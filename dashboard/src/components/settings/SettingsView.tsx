@@ -1,8 +1,10 @@
 import React, { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { Clock, Layers, Settings as SettingsIcon, Tag, Timer, Video, LucideIcon } from 'lucide-react';
+import { Clock, KeyRound, Layers, Settings as SettingsIcon, Tag, Timer, Video, LucideIcon } from 'lucide-react';
 import { PageTitle } from '../layout/PageTitle';
+import { HeaderActions } from '../layout/HeaderActions';
 import { useShowroom } from '../../context/ShowroomContext';
+import { useConfirmDialog } from '../common/ConfirmDialog';
 import { useAuth } from '../../context/AuthContext';
 import { cameraService } from '../../services/cameraService';
 import { CameraSettingsSection } from './CameraSettingsSection';
@@ -10,9 +12,10 @@ import { ZonesSection } from './ZonesSection';
 import { StoreHoursSection } from './StoreHoursSection';
 import { WaitingTimeSection } from './WaitingTimeSection';
 import { TaggingSettingsSection } from './TaggingSettingsSection';
+import { AccountSecuritySection } from './AccountSecuritySection';
 import { formatTime12 } from './styles';
 
-type SectionId = 'cameras' | 'zones' | 'hours' | 'waiting' | 'tagging';
+type SectionId = 'cameras' | 'zones' | 'hours' | 'waiting' | 'tagging' | 'account';
 
 const SECTIONS: { id: SectionId; label: string; icon: LucideIcon }[] = [
   { id: 'cameras', label: 'Cameras', icon: Video },
@@ -20,6 +23,7 @@ const SECTIONS: { id: SectionId; label: string; icon: LucideIcon }[] = [
   { id: 'hours', label: 'Store hours', icon: Clock },
   { id: 'waiting', label: 'Waiting time', icon: Timer },
   { id: 'tagging', label: 'Visitor tagging', icon: Tag },
+  { id: 'account', label: 'Admin password', icon: KeyRound },
 ];
 
 // Older links used the previous tab names.
@@ -28,6 +32,7 @@ const ALIASES: Record<string, SectionId> = { detection: 'zones', schedule: 'hour
 export const SettingsView: React.FC = () => {
   const { user } = useAuth();
   const { storeHours, isStoreCurrentlyOpen, waitingConfig, taggingConfig, departments } = useShowroom();
+  const { confirm } = useConfirmDialog();
   const [params, setParams] = useSearchParams();
   const [dirty, setDirty] = useState(false);
   const [cameraCount, setCameraCount] = useState<number | null>(null);
@@ -48,9 +53,18 @@ export const SettingsView: React.FC = () => {
     };
   }, [section, dirty]);
 
-  const go = (id: SectionId) => {
+  const go = async (id: SectionId) => {
     if (id === section) return;
-    if (dirty && !window.confirm('You have unsaved changes in this section. Leave without saving?')) return;
+    if (dirty) {
+      const ok = await confirm({
+        title: 'Unsaved Changes',
+        message: 'You have unsaved changes in this section. Leave without saving?',
+        confirmLabel: 'Leave',
+        cancelLabel: 'Stay',
+        tone: 'warning',
+      });
+      if (!ok) return;
+    }
     setDirty(false);
     setParams({ section: id }, { replace: true });
   };
@@ -69,16 +83,14 @@ export const SettingsView: React.FC = () => {
     ),
     waiting: `Alert after ${waitingConfig.slaCutoffMinutes} min`,
     tagging: storeName || `${taggingConfig.purposes.filter((p) => p.isActive).length} purposes`,
+    account: user?.email || 'Change password',
   };
 
   return (
-    <div className="w-full space-y-4 pb-12">
-      <header className="page-header flex">
-        <PageTitle
-          icon={SettingsIcon}
-          title="Settings"
-          subtitle={user?.showroomName ? `Set up ${user.showroomName}` : 'Cameras, zones, hours and tagging'}
-        />
+    <div className="w-full space-y-3 pb-6">
+      <header className="page-header flex items-center justify-between gap-3">
+        <PageTitle icon={SettingsIcon} title="Settings" />
+        <HeaderActions className="hidden lg:flex" />
       </header>
 
       <div className="grid grid-cols-[minmax(0,1fr)] gap-5 lg:grid-cols-[15rem_minmax(0,1fr)] lg:items-start">
@@ -116,6 +128,7 @@ export const SettingsView: React.FC = () => {
           {section === 'hours' && <StoreHoursSection onDirtyChange={setDirty} />}
           {section === 'waiting' && <WaitingTimeSection onDirtyChange={setDirty} />}
           {section === 'tagging' && <TaggingSettingsSection onDirtyChange={setDirty} />}
+          {section === 'account' && <AccountSecuritySection onDirtyChange={setDirty} />}
         </div>
       </div>
     </div>

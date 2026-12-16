@@ -244,8 +244,8 @@ export const EditEmployeeModal: React.FC<EditEmployeeModalProps> = ({
             </button>
             <button
               type="submit"
-              disabled={isSaving}
-              className="flex-1 py-2 bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white font-semibold rounded-xl text-xs shadow-xs flex items-center justify-center gap-1.5 transition"
+              disabled={isSaving || !name.trim() || !role.trim()}
+              className="flex-1 py-2 bg-blue-600 hover:bg-blue-700 disabled:opacity-60 disabled:cursor-not-allowed text-white font-semibold rounded-xl text-xs shadow-xs flex items-center justify-center gap-1.5 transition"
             >
               {isSaving ? (
                 <>

@@ -15,10 +15,11 @@ import {
 } from 'lucide-react';
 import { ActiveTab } from '../layout/Sidebar';
 import { PageTitle } from '../layout/PageTitle';
-import { PeriodPicker } from '../layout/PeriodPicker';
+import { PeriodPicker, usePeriodFilter } from '../layout/PeriodPicker';
+import { HeaderActions } from '../layout/HeaderActions';
 
 interface OverviewViewProps {
-  onNavigateTab: (tab: ActiveTab) => void;
+  onNavigateTab: (tab: ActiveTab, query?: string) => void;
   onTagVisitor: (visitor: VisitorRecord) => void;
   onOpenQuickAdd: () => void;
 }
@@ -100,7 +101,7 @@ const Panel: React.FC<{
   children: React.ReactNode;
 }> = ({ title, subtitle, action, className = '', children }) => (
   <section className={`bg-white rounded-xl border border-slate-200 flex flex-col min-w-0 transition-colors duration-200 ease-out hover:border-blue-300 hover:shadow-[0_2px_12px_-4px_rgba(37,99,235,0.18)] ${className}`}>
-    <header className="flex items-start justify-between gap-3 px-4 pt-4 pb-3">
+    <header className="flex items-start justify-between gap-3 px-3.5 pt-3 pb-2">
       <div className="min-w-0">
         <h2 className="text-[15px] font-semibold text-slate-900 font-['Outfit']">{title}</h2>
         {subtitle && <p className="text-xs text-slate-500 mt-0.5">{subtitle}</p>}
@@ -116,7 +117,7 @@ const Panel: React.FC<{
         </button>
       )}
     </header>
-    <div className="px-4 pb-4 flex-1 min-h-0 flex flex-col">{children}</div>
+    <div className="px-3.5 pb-3.5 flex-1 min-h-0 flex flex-col">{children}</div>
   </section>
 );
 
@@ -131,7 +132,7 @@ const Avatar: React.FC<{ src?: string | null; name: string; size?: string }> = (
 
 export const OverviewView: React.FC<OverviewViewProps> = ({ onNavigateTab, onTagVisitor }) => {
   const {
-    metrics,
+    getMetricsForPeriod,
     storeHours,
     visitors,
     attendance,
@@ -140,10 +141,22 @@ export const OverviewView: React.FC<OverviewViewProps> = ({ onNavigateTab, onTag
     staffDepartmentDwell,
     departments,
     waitingConfig,
-    dateFilter,
-    customDateRange,
     purposeColorMap,
   } = useShowroom();
+
+  const { dateFilter, setDateFilter, customDateRange, setCustomDateRange } = usePeriodFilter();
+  const navigateWithFilter = (tab: ActiveTab) => {
+    const params = new URLSearchParams({ fromPage: 'dashboard', filter: dateFilter });
+    if (dateFilter === 'custom') {
+      if (customDateRange.start) params.set('from', customDateRange.start);
+      if (customDateRange.end) params.set('to', customDateRange.end);
+    }
+    onNavigateTab(tab, params.toString());
+  };
+  const metrics = useMemo(
+    () => getMetricsForPeriod(dateFilter, customDateRange),
+    [getMetricsForPeriod, dateFilter, customDateRange],
+  );
 
   const [inspectedVisitor, setInspectedVisitor] = useState<VisitorRecord | null>(null);
   const [activeHour, setActiveHour] = useState<number | null>(null);
@@ -278,20 +291,19 @@ export const OverviewView: React.FC<OverviewViewProps> = ({ onNavigateTab, onTag
   ];
 
   return (
-    <div className="space-y-4 pb-12">
+    <div className="space-y-3 pb-6">
       {/* Header */}
       <div className="page-header flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <PageTitle icon={LayoutDashboard} title="Overview" subtitle={periodHeading} />
+        <PageTitle icon={LayoutDashboard} title="Dashboard" subtitle={periodHeading} />
 
         <div className="flex flex-wrap items-center gap-2 shrink-0">
-          <PeriodPicker />
-          <button
-            type="button"
-            onClick={() => onNavigateTab('reports')}
-            className="px-3 py-2 bg-white text-slate-700 border border-slate-300 rounded-lg text-sm font-medium transition-colors duration-200 hover:border-blue-500 hover:bg-blue-50 hover:text-blue-700 focus-visible:outline-2 focus-visible:outline-blue-600"
-          >
-            Reports
-          </button>
+          <PeriodPicker
+            dateFilter={dateFilter}
+            setDateFilter={setDateFilter}
+            customDateRange={customDateRange}
+            setCustomDateRange={setCustomDateRange}
+          />
+          <HeaderActions className="hidden lg:flex" />
         </div>
       </div>
 
@@ -306,17 +318,17 @@ export const OverviewView: React.FC<OverviewViewProps> = ({ onNavigateTab, onTag
                   <InfoTip text={k.info} alignRight={i >= 3} />
                 </span>
               </span>
-              <span className="block text-[28px] leading-tight font-bold font-['Outfit'] text-slate-900 tabular-nums mt-1 transition-colors duration-200 ease-out group-hover/kpi:text-blue-700">
+              <span className="block text-2xl leading-tight font-bold font-['Outfit'] text-slate-900 tabular-nums mt-0.5 transition-colors duration-200 ease-out group-hover/kpi:text-blue-700">
                 {k.value}
               </span>
-              <span className="block text-xs mt-1 tabular-nums">{k.note}</span>
+              <span className="block text-xs mt-0.5 tabular-nums">{k.note}</span>
             </>
           );
           const span = i === kpis.length - 1 ? 'col-span-2 lg:col-span-1' : '';
           const tab = k.tab;
           if (!tab) {
             return (
-              <div key={k.label} className={`bg-white px-4 py-3.5 min-w-0 ${span}`}>
+              <div key={k.label} className={`bg-white px-3.5 py-2.5 min-w-0 ${span}`}>
                 {Body}
               </div>
             );
@@ -329,12 +341,12 @@ export const OverviewView: React.FC<OverviewViewProps> = ({ onNavigateTab, onTag
               tabIndex={0}
               aria-label={`${k.label}: ${k.value}. ${k.linkLabel}`}
               title={k.linkLabel}
-              onClick={() => onNavigateTab(tab)}
+              onClick={() => navigateWithFilter(tab)}
               onKeyDown={(e) => {
                 if (e.target !== e.currentTarget) return;
-                if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onNavigateTab(tab); }
+                if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); navigateWithFilter(tab); }
               }}
-              className={`group/kpi relative bg-white px-4 py-3.5 min-w-0 cursor-pointer transition-colors duration-200 ease-out hover:bg-blue-50/70 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-blue-600 ${span}`}
+              className={`group/kpi relative bg-white px-3.5 py-2.5 min-w-0 cursor-pointer transition-colors duration-200 ease-out hover:bg-blue-50/70 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-blue-600 ${span}`}
             >
               {Body}
               <ChevronRight aria-hidden className="absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-blue-600 opacity-0 transition-opacity duration-200 group-hover/kpi:opacity-100 group-focus-visible/kpi:opacity-100" />
@@ -344,7 +356,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({ onNavigateTab, onTag
       </div>
 
       {/* Footfall chart + live waiting queue */}
-      <div className="grid grid-cols-1 xl:grid-cols-3 gap-4">
+      <div className="grid grid-cols-1 xl:grid-cols-3 gap-3">
         <Panel
           className="xl:col-span-2"
           title="Visitors by hour"
@@ -353,10 +365,10 @@ export const OverviewView: React.FC<OverviewViewProps> = ({ onNavigateTab, onTag
               ? `Bars are ${periodText}. The marker shows the average over the last ${metrics.last7ActiveDays} open ${metrics.last7ActiveDays === 1 ? 'day' : 'days'}.`
               : `Arrivals ${periodText}, by hour.`
           }
-          action={{ label: 'Peak hours', onClick: () => onNavigateTab('peak-hours') }}
+          action={{ label: 'Peak hours', onClick: () => navigateWithFilter('peak-hours') }}
         >
           {/* Readout for the hovered/focused hour (defaults to the busiest hour) */}
-          <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1 mb-3 min-h-[28px] text-sm" aria-live="polite">
+          <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1 mb-2 min-h-[24px] text-sm" aria-live="polite">
             {shownSlot ? (
               <>
                 <span className="font-semibold text-slate-900">
@@ -375,7 +387,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({ onNavigateTab, onTag
             )}
           </div>
 
-          <div className="flex gap-2 flex-1 min-h-[13rem]">
+          <div className="flex gap-2 flex-1 min-h-[10.5rem]">
             <div className="flex flex-col justify-between pb-6 text-[11px] text-slate-400 tabular-nums text-right w-6 shrink-0 select-none">
               {chart.ticks.map((t) => <span key={t} className="leading-none -translate-y-1/2 first:translate-y-0 last:translate-y-0">{t}</span>)}
             </div>
@@ -422,7 +434,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({ onNavigateTab, onTag
             </div>
           </div>
 
-          <div className="mt-4 grid grid-cols-3 gap-3 border-t border-slate-100 pt-3">
+          <div className="mt-3 grid grid-cols-3 gap-3 border-t border-slate-100 pt-2.5">
             {dayParts.map((p) => (
               <div key={p.label}>
                 <span className="block text-xs text-slate-500">{p.label}</span>
@@ -440,7 +452,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({ onNavigateTab, onTag
               ? `Longest first. Over ${slaMinutes} min is shown in red.`
               : 'Visitors standing on the floor with nobody helping them.'
           }
-          action={{ label: 'All visitors', onClick: () => onNavigateTab('visitors') }}
+          action={{ label: 'All visitors', onClick: () => navigateWithFilter('visitors') }}
         >
           {metrics.currentlyWaitingVisitors.length > 0 ? (
             <ul className="divide-y divide-slate-100 -mx-1">
@@ -475,7 +487,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({ onNavigateTab, onTag
               })}
             </ul>
           ) : (
-            <div className="h-full min-h-[120px] flex flex-col items-center justify-center text-center rounded-lg bg-emerald-50/60 border border-emerald-100 px-4 py-6">
+            <div className="h-full min-h-[96px] flex flex-col items-center justify-center text-center rounded-lg bg-emerald-50/60 border border-emerald-100 px-4 py-4">
               <span className="text-sm font-semibold text-emerald-800">Everyone is being helped</span>
               <span className="text-xs text-emerald-700 mt-0.5">Average wait {periodText}: {metrics.avgWaitingFormatted}</span>
             </div>
@@ -508,11 +520,11 @@ export const OverviewView: React.FC<OverviewViewProps> = ({ onNavigateTab, onTag
       </div>
 
       {/* Purposes, sales, staff */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-3">
         <Panel
           title="Why people came"
           subtitle={`${metrics.conversion.taggingCoveragePct}% of visits tagged ${periodText}`}
-          action={{ label: 'Manage', onClick: () => onNavigateTab('visit-purpose') }}
+          action={{ label: 'Manage', onClick: () => navigateWithFilter('visit-purpose') }}
         >
           {purposes.length > 0 ? (
             <ul className="space-y-1">
@@ -531,7 +543,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({ onNavigateTab, onTag
               ))}
             </ul>
           ) : (
-            <EmptyNote text={`No visits tagged ${periodText}.`} action={{ label: 'Tag visitors', onClick: () => onNavigateTab('visit-purpose') }} />
+            <EmptyNote text={`No visits tagged ${periodText}.`} action={{ label: 'Tag visitors', onClick: () => navigateWithFilter('visit-purpose') }} />
           )}
         </Panel>
 
@@ -702,9 +714,9 @@ export const OverviewView: React.FC<OverviewViewProps> = ({ onNavigateTab, onTag
         </Panel>
       </div>
 
-      {/* Latest visitors */}
+      {/* Recent Visitors */}
       <Panel
-        title="Latest visitors"
+        title="Recent Visitors"
         subtitle="Tag each visit with a purpose and salesperson so bookings are counted."
         action={{ label: 'All visitors', onClick: () => onNavigateTab('visitors') }}
       >
