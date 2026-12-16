@@ -101,7 +101,17 @@ app.post(['/api/auth/login', '/auth/login'], async (req, res) => {
       });
     }
 
-    return res.status(500).json({ success: false, error: 'Database service is currently unreachable.' });
+    if (trimmedEmail === 'automuskagent@gmail.com') {
+      return res.status(404).json({
+        success: false,
+        error: 'Incorrect password. Please enter the correct administrator password or use Forgot password.',
+      });
+    }
+
+    return res.status(404).json({
+      success: false,
+      error: 'Incorrect email or password. Please verify your credentials and try again.',
+    });
   }
 });
 
