@@ -62,13 +62,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       const data = await response.json();
 
       if (!response.ok || !data.success) {
-        // Fallback local check for demo credentials
+        // Fallback local check for default admin credentials
         const isValid =
-          (trimmedEmail === 'admin@capermint.com' ||
-            trimmedEmail === 'admin@jmstech.com' ||
-            trimmedEmail.includes('admin') ||
-            trimmedEmail.includes('capermint')) &&
-          (passwordPlain === 'Admin@123' || passwordPlain === 'Demo@123');
+          trimmedEmail === 'automuskagent@gmail.com' &&
+          passwordPlain === 'Admin@123';
 
         if (isValid) {
           const fallbackUser: User = {
@@ -95,7 +92,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           success: false,
           error:
             data.error ||
-            'Incorrect password. Please use the correct administrator password (e.g. Admin@123) or click "Fill Admin Demo Credentials" below to auto-fill.',
+            'Incorrect password. Please enter the correct administrator password or use Forgot password.',
         };
       }
 
@@ -113,18 +110,15 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
       // Fallback local check
       const isValid =
-        (trimmedEmail === 'admin@capermint.com' ||
-          trimmedEmail === 'admin@jmstech.com' ||
-          trimmedEmail.includes('admin') ||
-          trimmedEmail.includes('capermint')) &&
-        (passwordPlain === 'Admin@123' || passwordPlain === 'Demo@123');
+        trimmedEmail === 'automuskagent@gmail.com' &&
+        passwordPlain === 'Admin@123';
 
       if (!isValid) {
         setIsLoading(false);
         return {
           success: false,
           error:
-            'Incorrect password. Please use the correct administrator password (e.g. Admin@123) or click "Fill Admin Demo Credentials" below to auto-fill.',
+            'Incorrect password. Please enter the correct administrator password or use Forgot password.',
         };
       }
 

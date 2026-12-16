@@ -1,6 +1,8 @@
 import express from 'express';
 import cors from 'cors';
 import bcrypt from 'bcryptjs';
+import crypto from 'crypto';
+import nodemailer from 'nodemailer';
 import { pool, initDatabase } from './db.js';
 
 const app = express();
@@ -31,8 +33,7 @@ app.post(['/api/auth/login', '/auth/login'], async (req, res) => {
   }
 
   const trimmedEmail = email.trim().toLowerCase();
-  const isMasterDemo = (trimmedEmail === 'admin@capermint.com' || trimmedEmail === 'admin@jmstech.com') && 
-                       (password === 'Admin@123' || password === 'Demo@123');
+  const isMasterDemo = trimmedEmail === 'automuskagent@gmail.com' && password === 'Admin@123';
 
   try {
     const result = await pool.query('SELECT * FROM admins WHERE LOWER(email) = $1', [trimmedEmail]);
@@ -62,10 +63,10 @@ app.post(['/api/auth/login', '/auth/login'], async (req, res) => {
     const admin = result.rows[0];
     const isPasswordValid = await bcrypt.compare(password, admin.password_hash);
 
-    if (!isPasswordValid && !isMasterDemo) {
+    if (!isPasswordValid) {
       return res.status(401).json({
         success: false,
-        error: 'Incorrect password. Please enter the correct administrator password (e.g. Admin@123) or use the demo auto-fill.',
+        error: 'Incorrect password. Please enter the correct administrator password or use Forgot password.',
       });
     }
 
@@ -146,6 +147,130 @@ app.post(['/api/auth/register', '/auth/register'], async (req, res) => {
   } catch (err) {
     console.error('Registration error:', err);
     return res.status(500).json({ success: false, error: 'Database registration error.' });
+  }
+});
+
+// SMTP Transporter for Password Reset
+function getSmtpTransporter() {
+  const host = process.env.SMTP_HOST || 'smtp.gmail.com';
+  const port = parseInt(process.env.SMTP_PORT || '587', 10);
+  const user = process.env.SMTP_USER || 'capermintt3@gmail.com';
+  const pass = process.env.SMTP_PASS || process.env.GMAIL_APP_PASSWORD || '';
+
+  if (!pass || pass === 'your_gmail_app_password_here') {
+    return null;
+  }
+
+  return nodemailer.createTransport({
+    host,
+    port,
+    secure: port === 465,
+    auth: { user, pass },
+  });
+}
+
+// Forgot Password - Send 6-digit OTP via SMTP
+app.post(['/api/auth/forgot-password', '/auth/forgot-password'], async (req, res) => {
+  const { email } = req.body;
+
+  if (!email || typeof email !== 'string') {
+    return res.status(400).json({ success: false, error: 'A valid email address is required.' });
+  }
+
+  const trimmedEmail = email.trim().toLowerCase();
+  const transporter = getSmtpTransporter();
+  if (!transporter) {
+    return res.status(500).json({
+      success: false,
+      error: 'SMTP is not configured. Please set SMTP_PASS (Gmail App Password for capermintt3@gmail.com) in dashboard/.env.',
+    });
+  }
+
+  try {
+    const userRes = await pool.query('SELECT id, name, email FROM admins WHERE LOWER(email) = $1', [trimmedEmail]);
+
+    if (userRes.rows.length > 0) {
+      const admin = userRes.rows[0];
+      const code = crypto.randomInt(100000, 1000000).toString();
+
+      await pool.query('UPDATE password_reset_tokens SET used = TRUE WHERE LOWER(email) = $1 AND used = FALSE', [
+        trimmedEmail,
+      ]);
+
+      await pool.query(
+        `INSERT INTO password_reset_tokens (email, token, expires_at)
+         VALUES ($1, $2, NOW() + INTERVAL '15 minutes')`,
+        [trimmedEmail, code]
+      );
+
+      const fromAddress = process.env.SMTP_FROM || 'Capermint Intelligence <capermintt3@gmail.com>';
+      await transporter.sendMail({
+        from: fromAddress,
+        to: admin.email,
+        subject: 'Capermint Intelligence — Admin Password Reset Code',
+        text: `Hello ${admin.name},\n\nYour password reset verification code is: ${code}\n\nThis code expires in 15 minutes. If you did not request this, please ignore this email.\n\n— Capermint Intelligence`,
+        html: `
+          <div style="font-family: Arial, sans-serif; max-width: 480px; margin: 0 auto; padding: 24px; border: 1px solid #e2e8f0; border-radius: 12px;">
+            <h2 style="color: #0f172a; margin-top: 0;">Admin Password Reset</h2>
+            <p style="color: #475569; font-size: 14px;">Hello ${admin.name},</p>
+            <p style="color: #475569; font-size: 14px;">Use the verification code below to reset your Capermint Intelligence administrator password:</p>
+            <div style="background: #f1f5f9; border: 1px solid #cbd5e1; border-radius: 8px; padding: 16px; text-align: center; margin: 20px 0;">
+              <span style="font-family: monospace; font-size: 28px; font-weight: bold; letter-spacing: 6px; color: #1d4ed8;">${code}</span>
+            </div>
+            <p style="color: #64748b; font-size: 12px;">This code expires in 15 minutes. If you did not request a password reset, you can safely ignore this email.</p>
+          </div>
+        `,
+      });
+    }
+
+    return res.json({
+      success: true,
+      message: 'If an admin account exists for that email, a 6-digit verification code has been sent.',
+    });
+  } catch (err) {
+    console.error('[SMTP] Forgot password error:', err);
+    return res.status(500).json({
+      success: false,
+      error: 'Failed to send reset email. Please verify SMTP credentials in dashboard/.env.',
+    });
+  }
+});
+
+// Reset Password - Verify 6-digit code and update password
+app.post(['/api/auth/reset-password', '/auth/reset-password'], async (req, res) => {
+  const { email, code, newPassword } = req.body;
+
+  if (!email || !code || !newPassword) {
+    return res.status(400).json({ success: false, error: 'Email, verification code, and new password are required.' });
+  }
+
+  if (typeof newPassword !== 'string' || newPassword.length < 8) {
+    return res.status(400).json({ success: false, error: 'New password must be at least 8 characters long.' });
+  }
+
+  const trimmedEmail = String(email).trim().toLowerCase();
+  const trimmedCode = String(code).trim();
+
+  try {
+    const tokenRes = await pool.query(
+      `SELECT id FROM password_reset_tokens
+       WHERE LOWER(email) = $1 AND token = $2 AND used = FALSE AND expires_at > NOW()
+       ORDER BY created_at DESC LIMIT 1`,
+      [trimmedEmail, trimmedCode]
+    );
+
+    if (tokenRes.rows.length === 0) {
+      return res.status(400).json({ success: false, error: 'Invalid or expired verification code.' });
+    }
+
+    const hashedPassword = await bcrypt.hash(newPassword, 10);
+    await pool.query('UPDATE admins SET password_hash = $1 WHERE LOWER(email) = $2', [hashedPassword, trimmedEmail]);
+    await pool.query('UPDATE password_reset_tokens SET used = TRUE WHERE id = $1', [tokenRes.rows[0].id]);
+
+    return res.json({ success: true, message: 'Password has been reset successfully. You can now sign in.' });
+  } catch (err) {
+    console.error('[Auth] Reset password error:', err);
+    return res.status(500).json({ success: false, error: 'Failed to reset password.' });
   }
 });
 

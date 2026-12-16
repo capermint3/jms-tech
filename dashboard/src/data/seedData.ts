@@ -20,7 +20,7 @@ export const INITIAL_SHOWROOM_SETTINGS: ShowroomSettings = {
   brandDealership: 'Capermint Tech Intelligence',
   address: 'Plot 42, Commercial Zone, Tech Park Corridor',
   phone: '+91 11 4509 8800',
-  email: 'admin@capermint.com',
+  email: 'automuskagent@gmail.com',
   cameraStreams: [
     {
       id: 'cam-entry-1',

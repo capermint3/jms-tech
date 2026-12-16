@@ -3,8 +3,7 @@ import {
   Menu,
   Bell,
   Clock,
-  PlusCircle,
-  ChevronDown,
+  User,
   LogOut,
   CheckCircle2,
   ChevronRight,
@@ -18,7 +17,6 @@ import type { ActiveTab } from './Sidebar';
 
 interface NavbarProps {
   onToggleMobileSidebar: () => void;
-  onOpenQuickAddVisitor: () => void;
   onNavigateTab: (tab: ActiveTab) => void;
 }
 
@@ -41,11 +39,9 @@ const TONE_STYLE = {
   blue: { icon: 'bg-blue-50 text-blue-700', count: 'text-slate-900' },
 };
 
-export const Navbar: React.FC<NavbarProps> = ({ onToggleMobileSidebar, onOpenQuickAddVisitor, onNavigateTab }) => {
+export const Navbar: React.FC<NavbarProps> = ({ onToggleMobileSidebar, onNavigateTab }) => {
   const { user, logout } = useAuth();
   const {
-    storeHours,
-    isStoreCurrentlyOpen,
     metrics,
     lastSimulatedEvent,
     waitingConfig,
@@ -55,21 +51,33 @@ export const Navbar: React.FC<NavbarProps> = ({ onToggleMobileSidebar, onOpenQui
   const [showProfileMenu, setShowProfileMenu] = useState(false);
   const [showNotificationMenu, setShowNotificationMenu] = useState(false);
 
-  // Close the notification popover on outside click / Escape.
+  // Close the notification and profile popovers on outside click / Escape.
   const notifRef = useRef<HTMLDivElement>(null);
+  const profileRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    if (!showNotificationMenu) return;
+    if (!showNotificationMenu && !showProfileMenu) return;
     const onDown = (e: MouseEvent) => {
-      if (notifRef.current && !notifRef.current.contains(e.target as Node)) setShowNotificationMenu(false);
+      const target = e.target as Node;
+      if (showNotificationMenu && notifRef.current && !notifRef.current.contains(target)) {
+        setShowNotificationMenu(false);
+      }
+      if (showProfileMenu && profileRef.current && !profileRef.current.contains(target)) {
+        setShowProfileMenu(false);
+      }
     };
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setShowNotificationMenu(false); };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setShowNotificationMenu(false);
+        setShowProfileMenu(false);
+      }
+    };
     document.addEventListener('mousedown', onDown);
     window.addEventListener('keydown', onKey);
     return () => {
       document.removeEventListener('mousedown', onDown);
       window.removeEventListener('keydown', onKey);
     };
-  }, [showNotificationMenu]);
+  }, [showNotificationMenu, showProfileMenu]);
 
   const slaMinutes = waitingConfig?.slaCutoffMinutes || 15;
   const periodText = PERIOD_LABEL[dateFilter];
@@ -124,9 +132,9 @@ export const Navbar: React.FC<NavbarProps> = ({ onToggleMobileSidebar, onOpenQui
   }, []);
 
   return (
-    <header ref={headerRef} className="sticky top-0 z-30 bg-white/90 backdrop-blur-xl border-b border-slate-200/80 px-4 sm:px-6 lg:px-8 py-3.5 shadow-xs">
+    <header ref={headerRef} className="sticky top-0 z-30 bg-white/90 backdrop-blur-xl border-b border-slate-200/80 px-4 sm:px-6 lg:px-8 py-2 shadow-xs">
       <div className="flex items-center justify-between gap-3 sm:gap-4 w-full">
-        {/* Left Section: Mobile Toggle & Store Status */}
+        {/* Left Section: Mobile Toggle */}
         <div className="flex items-center gap-3">
           <button
             onClick={onToggleMobileSidebar}
@@ -135,45 +143,10 @@ export const Navbar: React.FC<NavbarProps> = ({ onToggleMobileSidebar, onOpenQui
           >
             <Menu className="w-5 h-5" />
           </button>
-
-          {/* Store Hours & Dynamic Open/Closed Status */}
-          <div className="flex items-center gap-2.5">
-            <div
-              className={`flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-semibold border transition shadow-2xs ${
-                isStoreCurrentlyOpen
-                  ? 'bg-emerald-50/90 text-emerald-800 border-emerald-300/80'
-                  : 'bg-rose-50/90 text-rose-800 border-rose-300/80'
-              }`}
-            >
-              <span
-                className={`w-2 h-2 rounded-full shrink-0 ${
-                  isStoreCurrentlyOpen ? 'bg-emerald-500 animate-pulse shadow-xs shadow-emerald-500/80' : 'bg-rose-500'
-                }`}
-              />
-              <span className="font-['Outfit'] tracking-tight font-bold">
-                {isStoreCurrentlyOpen ? 'Showroom OPEN' : 'Showroom CLOSED'}
-              </span>
-            </div>
-
-            <div className="hidden lg:flex items-center gap-1.5 text-xs text-slate-500 font-medium pl-1">
-              <Clock className="w-3.5 h-3.5 text-slate-400" />
-              <span>
-                Operating Hours: <span className="font-bold text-slate-700">{storeHours.openingTime} - {storeHours.closingTime}</span>
-              </span>
-            </div>
-          </div>
         </div>
 
-        {/* Right Section: Quick Entry, Notifications, Profile */}
+        {/* Right Section: Notifications, Profile */}
         <div className="flex items-center gap-2 sm:gap-3">
-          {/* Quick Record Walk-in / Entry */}
-          <button
-            onClick={onOpenQuickAddVisitor}
-            className="flex items-center gap-1.5 px-3.5 py-2 bg-gradient-to-r from-blue-600 to-blue-700 hover:from-blue-700 hover:to-blue-800 text-white rounded-xl text-xs font-semibold border border-blue-500/30 shadow-sm shadow-blue-600/25 transition active:scale-[0.98] shrink-0"
-          >
-            <PlusCircle className="w-4 h-4" />
-            <span className="hidden sm:inline">Log Walk-in</span>
-          </button>
 
           {/* Notifications Bell */}
           <div className="relative" ref={notifRef}>
@@ -256,36 +229,29 @@ export const Navbar: React.FC<NavbarProps> = ({ onToggleMobileSidebar, onOpenQui
           </div>
 
           {/* User Profile & Logout */}
-          <div className="relative">
+          <div className="relative" ref={profileRef}>
             <button
               onClick={() => setShowProfileMenu(!showProfileMenu)}
-              className="flex items-center gap-2 p-1.5 rounded-xl hover:bg-slate-100 transition border border-slate-200 hover:border-slate-300 shadow-2xs"
+              className="p-2 text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded-xl transition border border-slate-200 hover:border-slate-300 shadow-2xs"
+              title="Account"
+              aria-label="Account"
+              aria-expanded={showProfileMenu}
             >
-              <img
-                src={user?.avatarUrl || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=120'}
-                alt={user?.name}
-                className="w-7 h-7 rounded-full object-cover border border-slate-300"
-              />
-              <div className="hidden md:block text-left">
-                <span className="text-xs font-bold text-slate-800 block leading-tight">{user?.name}</span>
-                <span className="text-[10px] text-slate-500 font-semibold">Administrator</span>
-              </div>
-              <ChevronDown className="w-3.5 h-3.5 text-slate-400" />
+              <User className="w-4 h-4" />
             </button>
 
             {/* Profile Dropdown */}
             {showProfileMenu && (
-              <div className="absolute right-0 mt-2 w-56 bg-white rounded-2xl shadow-xl border border-slate-200/90 p-3 z-50 animate-fadeIn">
-                <div className="p-2 border-b border-slate-100 mb-2">
-                  <p className="text-xs font-bold text-slate-900">{user?.name}</p>
-                  <p className="text-[11px] text-slate-500 truncate">{user?.email}</p>
-                  <span className="inline-block text-[10px] bg-blue-100 text-blue-800 font-bold px-1.5 py-0.5 rounded mt-1">
-                    Capermint Administrator
+              <div className="absolute right-0 mt-2 w-52 bg-white rounded-2xl shadow-xl border border-slate-200/90 p-2.5 z-50 animate-fadeIn">
+                <div className="p-2 border-b border-slate-100 mb-1.5">
+                  <span className="inline-block text-[10px] bg-[#16254a] text-blue-300 font-bold px-2.5 py-0.5 rounded-full border border-blue-400/30">
+                    Administrator
                   </span>
+                  <p className="text-[11px] text-slate-500 truncate mt-1.5">{user?.email}</p>
                 </div>
 
                 <button
-                  onClick={logout}
+                  onClick={() => { setShowProfileMenu(false); logout(); }}
                   className="w-full flex items-center gap-2 p-2 text-xs font-semibold text-red-600 hover:bg-red-50 rounded-xl transition border border-transparent hover:border-red-200"
                 >
                   <LogOut className="w-4 h-4" />
@@ -294,9 +260,8 @@ export const Navbar: React.FC<NavbarProps> = ({ onToggleMobileSidebar, onOpenQui
 
                 <div
                   className="mt-2 pt-2 border-t border-slate-100 px-2 text-[11px] text-black font-semibold font-mono"
-                  title={`Built ${new Date(__BUILD_TIME__).toLocaleString()}`}
                 >
-                  v{__APP_VERSION__} · {__GIT_SHA__} · {new Date(__BUILD_TIME__).toLocaleDateString()}
+                  v{__APP_VERSION__}
                 </div>
               </div>
             )}

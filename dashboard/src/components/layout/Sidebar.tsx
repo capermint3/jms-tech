@@ -8,9 +8,9 @@ import {
   FileSpreadsheet,
   Settings,
   ChevronRight,
-  LogOut,
+  PanelLeftClose,
+  PanelLeftOpen,
 } from 'lucide-react';
-import { useAuth } from '../../context/AuthContext';
 import { useShowroom } from '../../context/ShowroomContext';
 
 export type ActiveTab =
@@ -27,6 +27,8 @@ interface SidebarProps {
   setActiveTab: (tab: ActiveTab) => void;
   isMobileOpen: boolean;
   setIsMobileOpen: (open: boolean) => void;
+  isCollapsed: boolean;
+  onToggleCollapse: () => void;
 }
 
 export const Sidebar: React.FC<SidebarProps> = ({
@@ -34,8 +36,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
   setActiveTab,
   isMobileOpen,
   setIsMobileOpen,
+  isCollapsed,
+  onToggleCollapse,
 }) => {
-  const { user, logout } = useAuth();
   const { metrics } = useShowroom();
 
   const navigationItems = [
@@ -102,48 +105,47 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
       {/* Permanently Fixed Sidebar */}
       <aside
-        className={`fixed top-0 left-0 bottom-0 z-40 w-72 h-screen bg-gradient-to-b from-[#0b1329] via-[#0f172a] to-[#090e1d] border-r border-slate-800/80 flex flex-col justify-between overflow-y-auto transition-transform duration-300 ease-in-out shadow-2xl ${
+        className={`fixed top-0 left-0 bottom-0 z-40 h-screen bg-gradient-to-b from-[#0b1329] via-[#0f172a] to-[#090e1d] border-r border-slate-800/80 flex flex-col overflow-y-auto transition-all duration-300 ease-in-out shadow-2xl w-72 ${
+          isCollapsed ? 'lg:w-20' : 'lg:w-72'
+        } ${
           isMobileOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'
         }`}
       >
         <div>
           {/* Logo & Header */}
-          <div className="p-5 border-b border-slate-800/80">
-            <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-xl bg-gradient-to-tr from-blue-600 via-sky-500 to-indigo-600 flex items-center justify-center shadow-lg shadow-blue-600/30 text-white font-extrabold text-sm tracking-wider border border-white/20 shrink-0">
-                CP
-              </div>
-              <div className="overflow-hidden">
-                <div className="flex items-center gap-1.5">
+          <div className={`border-b border-slate-800/80 ${isCollapsed ? 'p-4 lg:px-3 lg:py-4' : 'p-5'}`}>
+            <div className={`flex items-center ${isCollapsed ? 'justify-between lg:flex-col lg:gap-3' : 'justify-between gap-2'}`}>
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-10 h-10 rounded-xl bg-gradient-to-tr from-blue-600 via-sky-500 to-indigo-600 flex items-center justify-center shadow-lg shadow-blue-600/30 text-white font-extrabold text-sm tracking-wider border border-white/20 shrink-0">
+                  CP
+                </div>
+                <div className={`overflow-hidden ${isCollapsed ? 'lg:hidden' : ''}`}>
                   <h1 className="font-bold text-white text-sm tracking-tight truncate font-['Outfit']">
                     Capermint Intelligence
                   </h1>
-                </div>
-                <div className="flex items-center gap-1.5 text-[11px] text-slate-400 font-medium mt-0.5">
-                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 inline-block animate-pulse shadow-xs shadow-emerald-400/80" />
-                  <span>Capermint AI Suite</span>
+                  <span className="inline-block mt-1 text-[10px] bg-blue-500/20 text-blue-300 font-bold px-2 py-0.5 rounded-full border border-blue-400/30">
+                    Administrator
+                  </span>
                 </div>
               </div>
-            </div>
 
-            {/* Capermint Platform Badge */}
-            <div className="mt-4 p-3 bg-slate-800/60 border border-slate-700/60 rounded-xl backdrop-blur-xs">
-              <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Showroom Platform</p>
-              <p className="text-xs font-bold text-white truncate mt-0.5 font-['Outfit']">
-                Capermint Showroom
-              </p>
-              <div className="mt-1.5 flex items-center justify-between text-[11px]">
-                <span className="font-semibold text-blue-400">Capermint Tech</span>
-                <span className="text-[10px] bg-blue-500/20 text-blue-300 font-bold px-2 py-0.5 rounded-full border border-blue-400/30">
-                  Administrator
-                </span>
-              </div>
+              <button
+                type="button"
+                onClick={onToggleCollapse}
+                title={isCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+                aria-label={isCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+                className="hidden lg:flex items-center justify-center p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800/80 border border-transparent hover:border-slate-700/60 transition shrink-0"
+              >
+                {isCollapsed ? <PanelLeftOpen className="w-4 h-4" /> : <PanelLeftClose className="w-4 h-4" />}
+              </button>
             </div>
           </div>
 
           {/* Navigation Links */}
           <nav className="p-3 space-y-1">
-            <p className="px-3 pt-2 pb-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-400">Analytics</p>
+            <p className={`px-3 pt-2 pb-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-400 ${isCollapsed ? 'lg:hidden' : ''}`}>
+              Analytics
+            </p>
             {navigationItems.map((item) => {
               const Icon = item.icon;
               const isActive = activeTab === item.id;
@@ -151,7 +153,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 <button
                   key={item.id}
                   onClick={() => handleNavClick(item.id)}
-                  className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-xs font-semibold transition-all group border ${
+                  title={isCollapsed ? item.label : undefined}
+                  className={`w-full flex items-center px-3 py-2.5 rounded-xl text-xs font-semibold transition-all group border ${
+                    isCollapsed ? 'justify-between lg:justify-center lg:px-2.5' : 'justify-between'
+                  } ${
                     isActive
                       ? 'bg-gradient-to-r from-blue-600 to-indigo-600 text-white border-blue-400/30 shadow-md shadow-blue-600/30'
                       : 'border-transparent text-slate-400 hover:text-white hover:bg-slate-800/60 hover:border-slate-700/50'
@@ -159,14 +164,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 >
                   <div className="flex items-center gap-3">
                     <Icon
-                      className={`w-4 h-4 transition-transform group-hover:scale-110 ${
+                      className={`w-4 h-4 shrink-0 transition-transform group-hover:scale-110 ${
                         isActive ? 'text-white' : 'text-slate-400 group-hover:text-blue-400'
                       }`}
                     />
-                    <span>{item.label}</span>
+                    <span className={isCollapsed ? 'lg:hidden' : ''}>{item.label}</span>
                   </div>
 
-                  <div className="flex items-center gap-1.5">
+                  <div className={`flex items-center gap-1.5 ${isCollapsed ? 'lg:hidden' : ''}`}>
                     {item.badge && (
                       <span
                         className={`text-[10px] px-2 py-0.5 rounded-full font-bold transition ${
@@ -190,30 +195,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
               );
             })}
           </nav>
-        </div>
-
-        {/* Bottom Section: Admin Profile & Logout */}
-        <div className="p-3 border-t border-slate-800/80 bg-slate-900/40">
-          <div className="flex items-center justify-between p-2 rounded-xl bg-slate-800/40 border border-slate-700/40">
-            <div className="flex items-center gap-2.5 overflow-hidden">
-              <img
-                src={user?.avatarUrl || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=120'}
-                alt={user?.name}
-                className="w-8 h-8 rounded-full object-cover border border-slate-600 shrink-0"
-              />
-              <div className="overflow-hidden">
-                <p className="text-xs font-bold text-white truncate font-['Outfit']">{user?.name || 'Capermint Admin'}</p>
-                <p className="text-[10px] text-slate-400 truncate">{user?.email}</p>
-              </div>
-            </div>
-            <button
-              onClick={logout}
-              title="Sign Out"
-              className="p-1.5 text-slate-400 hover:text-red-400 hover:bg-red-500/10 rounded-lg transition border border-transparent hover:border-red-500/30 shadow-2xs"
-            >
-              <LogOut className="w-4 h-4" />
-            </button>
-          </div>
         </div>
       </aside>
     </>
