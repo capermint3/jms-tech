@@ -418,23 +418,12 @@ export const AttendanceView: React.FC = () => {
         <PageTitle icon={UserCheck} title="Attendance" />
 
         <div className="flex flex-wrap items-center gap-2 shrink-0">
-          <button
-            type="button"
-            onClick={() => setIsAddEmployeeModalOpen(true)}
-            className="px-3.5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-semibold shadow-xs flex items-center gap-1.5 transition active:scale-95"
-          >
-            <UserPlus className="w-3.5 h-3.5" />
-            <span>Add Employee</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => exportAttendanceCSV()}
-            className="px-3 py-2 bg-white hover:bg-blue-50 text-slate-700 border border-slate-200 hover:border-blue-400 rounded-xl text-xs font-semibold shadow-2xs flex items-center gap-1.5 transition"
-          >
-            <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-600" />
-            <span>Export CSV</span>
-          </button>
+          <PeriodPicker
+            dateFilter={dateFilter}
+            setDateFilter={setDateFilter}
+            customDateRange={customDateRange}
+            setCustomDateRange={setCustomDateRange}
+          />
 
           <HeaderActions className="hidden lg:flex" />
         </div>
@@ -617,53 +606,48 @@ export const AttendanceView: React.FC = () => {
       </div>
 
       {/* Tab Switcher + Biometric Coverage Strip */}
-      <div className="bg-white rounded-2xl p-2.5 sm:px-4 sm:py-2.5 border border-slate-200/90 shadow-2xs transition-colors duration-200 hover:border-blue-300 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div className="inline-flex items-center p-1 rounded-xl bg-slate-100 border border-slate-200/80 self-start sm:self-auto">
-          <button
-            type="button"
-            onClick={() => setActiveView('attendance')}
-            className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition flex items-center gap-1.5 ${
-              activeView === 'attendance'
-                ? 'bg-white text-slate-900 shadow-xs'
-                : 'text-slate-600 hover:text-blue-700'
-            }`}
-          >
-            <Clock className="w-3.5 h-3.5 text-blue-600" />
-            <span>Daily Attendance</span>
-            <span className="px-1.5 py-0.2 rounded-md text-[10px] bg-slate-100 text-slate-700 tabular-nums">
-              {filteredAttendance.length}
-            </span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveView('directory')}
-            className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition flex items-center gap-1.5 ${
-              activeView === 'directory'
-                ? 'bg-white text-slate-900 shadow-xs'
-                : 'text-slate-600 hover:text-blue-700'
-            }`}
-          >
-            <Users className="w-3.5 h-3.5 text-indigo-600" />
-            <span>Employee Directory</span>
-            <span className="px-1.5 py-0.2 rounded-md text-[10px] bg-indigo-50 text-indigo-700 tabular-nums">
-              {employees.length}
-            </span>
-          </button>
-        </div>
-
-        <div className="flex items-center gap-3 text-xs">
-          <div className="flex items-center gap-2 text-slate-600">
-            <Camera className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
-            <span className="font-medium tabular-nums">
-              Biometrics: <strong className="text-slate-900">{biometricStats.enrolled}/{biometricStats.total}</strong> enrolled ({biometricStats.enrolledPct}%)
-            </span>
+      <div className="bg-white rounded-2xl p-2.5 sm:px-4 sm:py-2.5 border border-slate-200/90 shadow-2xs transition-colors duration-200 hover:border-blue-300 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="inline-flex items-center p-1 rounded-xl bg-slate-100 border border-slate-200/80">
+            <button
+              type="button"
+              onClick={() => setActiveView('attendance')}
+              className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition flex items-center gap-1.5 ${
+                activeView === 'attendance'
+                  ? 'bg-white text-slate-900 shadow-xs'
+                  : 'text-slate-600 hover:text-blue-700'
+              }`}
+            >
+              <Clock className="w-3.5 h-3.5 text-blue-600" />
+              <span>Daily Attendance</span>
+              <span className="px-1.5 py-0.2 rounded-md text-[10px] bg-slate-100 text-slate-700 tabular-nums">
+                {filteredAttendance.length}
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveView('directory')}
+              className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition flex items-center gap-1.5 ${
+                activeView === 'directory'
+                  ? 'bg-white text-slate-900 shadow-xs'
+                  : 'text-slate-600 hover:text-blue-700'
+              }`}
+            >
+              <Users className="w-3.5 h-3.5 text-indigo-600" />
+              <span>Employee Directory</span>
+              <span className="px-1.5 py-0.2 rounded-md text-[10px] bg-indigo-50 text-indigo-700 tabular-nums">
+                {employees.length}
+              </span>
+            </button>
           </div>
+
           <button
             type="button"
-            onClick={() => handleOpenAddPhotos()}
-            className="px-2.5 py-1 rounded-lg bg-indigo-50 hover:bg-blue-100 text-indigo-700 border border-indigo-200 text-[11px] font-bold transition shrink-0"
+            onClick={() => setIsAddEmployeeModalOpen(true)}
+            className="px-3.5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-semibold shadow-xs flex items-center gap-1.5 transition active:scale-95"
           >
-            Enroll Photos
+            <UserPlus className="w-3.5 h-3.5" />
+            <span>Add Employee</span>
           </button>
         </div>
       </div>
@@ -799,8 +783,8 @@ export const AttendanceView: React.FC = () => {
           </div>
 
           {/* Filter and Search Bar */}
-      <div className="bg-white rounded-2xl p-4 sm:p-5 border border-slate-200/90 shadow-2xs transition-colors duration-200 hover:border-blue-300 flex flex-col md:flex-row gap-3">
-        <div className="flex-1 relative">
+      <div className="bg-white rounded-2xl p-4 sm:p-5 border border-slate-200/90 shadow-2xs transition-colors duration-200 hover:border-blue-300 flex flex-col md:flex-row md:items-center gap-3">
+        <div className="w-full md:flex-1 md:max-w-sm xl:max-w-md relative min-w-0">
           <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
           <input
             type="text"
@@ -821,13 +805,16 @@ export const AttendanceView: React.FC = () => {
           )}
         </div>
 
+        <button
+          type="button"
+          onClick={() => exportAttendanceCSV()}
+          className="px-3 py-2 bg-white hover:bg-blue-50 text-slate-700 border border-slate-200 hover:border-blue-400 rounded-xl text-xs font-semibold shadow-2xs flex items-center gap-1.5 shrink-0 self-start md:self-auto transition"
+        >
+          <FileSpreadsheet className="w-3.5 h-3.5 text-slate-500" />
+          <span>Export</span>
+        </button>
+
         <div className="flex flex-wrap items-center gap-2">
-          <PeriodPicker
-            dateFilter={dateFilter}
-            setDateFilter={setDateFilter}
-            customDateRange={customDateRange}
-            setCustomDateRange={setCustomDateRange}
-          />
           {isLoadingDateAttendance && (
             <span className="text-xs text-blue-600 font-medium">Loading...</span>
           )}

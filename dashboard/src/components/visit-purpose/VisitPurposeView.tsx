@@ -274,14 +274,6 @@ export const VisitPurposeView: React.FC<VisitPurposeViewProps> = ({ onTagVisitor
             customDateRange={customDateRange}
             setCustomDateRange={setCustomDateRange}
           />
-          <button
-            type="button"
-            onClick={() => exportVisitorsCSV(dateFilter, customDateRange)}
-            className="px-3 py-2 bg-white hover:bg-blue-50 hover:border-blue-400 hover:text-blue-700 text-slate-700 border border-slate-300 rounded-lg text-sm font-medium flex items-center gap-1.5 transition focus-visible:outline-2 focus-visible:outline-blue-600"
-          >
-            <FileSpreadsheet className="w-4 h-4 text-slate-500" />
-            Export CSV
-          </button>
           <HeaderActions className="hidden lg:flex" />
         </div>
       </div>
@@ -391,7 +383,7 @@ export const VisitPurposeView: React.FC<VisitPurposeViewProps> = ({ onTagVisitor
 
       {/* Toolbar */}
       <div className="flex flex-col sm:flex-row sm:items-center gap-2.5">
-        <div className="flex-1 relative min-w-0">
+        <div className="w-full sm:flex-1 sm:max-w-sm xl:max-w-md relative min-w-0">
           <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
           <input
             type="search"
@@ -412,7 +404,15 @@ export const VisitPurposeView: React.FC<VisitPurposeViewProps> = ({ onTagVisitor
             </button>
           )}
         </div>
-        <div className="flex flex-wrap items-center gap-2">
+        <button
+          type="button"
+          onClick={() => exportVisitorsCSV(dateFilter, customDateRange)}
+          className="px-3 py-2 bg-white hover:bg-blue-50 hover:border-blue-400 hover:text-blue-700 text-slate-700 border border-slate-300 rounded-lg text-sm font-medium flex items-center gap-1.5 shrink-0 self-start sm:self-auto transition focus-visible:outline-2 focus-visible:outline-blue-600"
+        >
+          <FileSpreadsheet className="w-4 h-4 text-slate-500" />
+          Export
+        </button>
+        <div className="flex flex-wrap items-center gap-2 sm:ml-auto">
           {(stats.staff.length > 0 || staffFilter !== 'all') && (
             <select
               value={staffFilter}
@@ -447,14 +447,13 @@ export const VisitPurposeView: React.FC<VisitPurposeViewProps> = ({ onTagVisitor
                 <th scope="col" className="py-2.5 px-4 font-medium">Visitor</th>
                 <th scope="col" className="py-2.5 px-3 font-medium">Purpose (one click to set)</th>
                 <th scope="col" className="py-2.5 px-3 font-medium">Staff</th>
-                <th scope="col" className="py-2.5 px-3 font-medium">Staff notes</th>
                 <th scope="col" className="py-2.5 px-4"><span className="sr-only">Actions</span></th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
               {pageVisitors.length === 0 ? (
                 <tr>
-                  <td colSpan={5} className="py-14 text-center">
+                  <td colSpan={4} className="py-14 text-center">
                     <p className="text-sm font-semibold text-slate-600">{emptyMessage.title}</p>
                     <p className="text-xs text-slate-500 mt-1">{emptyMessage.body}</p>
                     {hasActiveFilters && periodVisitors.length > 0 && (
@@ -688,10 +687,6 @@ const PurposeRow = memo<PurposeRowProps>(({
         ) : (
           <span className="text-slate-400">Not assigned</span>
         )}
-      </td>
-
-      <td className="py-2.5 px-3 text-slate-600 max-w-[220px] truncate" title={vis.staffNotes || undefined}>
-        {vis.staffNotes || <span className="text-slate-300">None</span>}
       </td>
 
       <td className="py-2.5 px-4 text-right">

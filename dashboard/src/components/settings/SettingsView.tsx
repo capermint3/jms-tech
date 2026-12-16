@@ -20,9 +20,9 @@ type SectionId = 'cameras' | 'zones' | 'hours' | 'waiting' | 'tagging' | 'accoun
 const SECTIONS: { id: SectionId; label: string; icon: LucideIcon }[] = [
   { id: 'cameras', label: 'Cameras', icon: Video },
   { id: 'zones', label: 'Floor zones', icon: Layers },
-  { id: 'hours', label: 'Store hours', icon: Clock },
   { id: 'waiting', label: 'Waiting time', icon: Timer },
   { id: 'tagging', label: 'Visitor tagging', icon: Tag },
+  { id: 'hours', label: 'Store hours', icon: Clock },
   { id: 'account', label: 'Admin password', icon: KeyRound },
 ];
 

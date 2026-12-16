@@ -541,32 +541,13 @@ export const VisitorsView: React.FC<VisitorsViewProps> = ({ onTagVisitor, onOpen
         <PageTitle icon={Users} title="Visitors" />
 
         <div className="flex flex-wrap items-center gap-2 shrink-0">
-          {visitors.length > 0 && (
-            <button
-              type="button"
-              onClick={openClearDialog}
-              disabled={isClearing}
-              className="px-3 py-2 rounded-lg text-sm font-medium text-slate-600 hover:text-red-700 hover:bg-red-50 transition disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-red-600"
-            >
-              {isClearing ? 'Clearing…' : 'Clear records…'}
-            </button>
-          )}
-          <button
-            type="button"
-            onClick={() => exportVisitorsCSV()}
-            className="px-3 py-2 bg-white hover:bg-blue-50 hover:border-blue-400 hover:text-blue-700 text-slate-700 border border-slate-300 rounded-lg text-sm font-medium flex items-center gap-1.5 transition focus-visible:outline-2 focus-visible:outline-blue-600"
-          >
-            <FileSpreadsheet className="w-4 h-4 text-slate-500" />
-            Export CSV
-          </button>
-          <button
-            type="button"
-            onClick={onOpenQuickAdd}
-            className="px-3.5 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-sm font-semibold flex items-center gap-1.5 transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600"
-          >
-            <PlusCircle className="w-4 h-4" />
-            Log walk-in
-          </button>
+          <PeriodPicker
+            dateFilter={dateFilter}
+            setDateFilter={setDateFilter}
+            customDateRange={customDateRange}
+            setCustomDateRange={setCustomDateRange}
+            onChange={() => setCurrentPage(1)}
+          />
           <HeaderActions className="hidden lg:flex" />
         </div>
       </div>
@@ -999,17 +980,9 @@ export const VisitorsView: React.FC<VisitorsViewProps> = ({ onTagVisitor, onOpen
         ))}
       </div>
 
-      {/* Toolbar: period, search, filters */}
+      {/* Toolbar: search, actions, filters */}
       <div className="flex flex-col lg:flex-row lg:items-center gap-2.5">
-        <PeriodPicker
-          dateFilter={dateFilter}
-          setDateFilter={setDateFilter}
-          customDateRange={customDateRange}
-          setCustomDateRange={setCustomDateRange}
-          onChange={() => setCurrentPage(1)}
-        />
-
-        <div className="flex-1 relative min-w-0">
+        <div className="w-full lg:flex-1 lg:max-w-sm xl:max-w-md relative min-w-0">
           <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
           <input
             type="search"
@@ -1031,7 +1004,26 @@ export const VisitorsView: React.FC<VisitorsViewProps> = ({ onTagVisitor, onOpen
           )}
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={onOpenQuickAdd}
+            className="px-3.5 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-sm font-semibold flex items-center gap-1.5 transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600"
+          >
+            <PlusCircle className="w-4 h-4" />
+            Log walk-in
+          </button>
+          <button
+            type="button"
+            onClick={() => exportVisitorsCSV()}
+            className="px-3 py-2 bg-white hover:bg-blue-50 hover:border-blue-400 hover:text-blue-700 text-slate-700 border border-slate-300 rounded-lg text-sm font-medium flex items-center gap-1.5 transition focus-visible:outline-2 focus-visible:outline-blue-600"
+          >
+            <FileSpreadsheet className="w-4 h-4 text-slate-500" />
+            Export
+          </button>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2 lg:ml-auto">
           <select
             value={filterPurpose}
             onChange={(e) => { setFilterPurpose(e.target.value); setCurrentPage(1); }}
@@ -1079,7 +1071,7 @@ export const VisitorsView: React.FC<VisitorsViewProps> = ({ onTagVisitor, onOpen
                 <th scope="col" className="py-2 px-2.5 font-medium">Staff</th>
                 <th scope="col" className="py-2 px-2.5 font-medium text-right">Time inside</th>
                 <th scope="col" className="py-2 px-2.5 font-medium">Zone</th>
-                <th scope="col" className="py-2 px-2.5 font-medium">Staff notes</th>
+                <th scope="col" className="py-2 px-2.5 font-medium">Date &amp; Time</th>
                 <th scope="col" className="py-2 px-3.5 text-right font-medium">Actions</th>
               </tr>
             </thead>
@@ -1657,8 +1649,11 @@ const VisitorRow = memo<VisitorRowProps>(({ vis, assignedRep, purposeColor, show
         )}
       </td>
 
-      <td className="py-2 px-2.5 text-slate-600 max-w-[180px] truncate" title={vis.staffNotes || undefined}>
-        {vis.staffNotes || <span className="text-slate-300">None</span>}
+      <td className="py-2 px-2.5 whitespace-nowrap tabular-nums">
+        <span className="text-slate-800 block">{vis.date || '—'}</span>
+        <span className="text-xs text-slate-500 block">
+          {vis.firstSeenTime || '—'}{vis.exitTime ? ` – ${vis.exitTime}` : ''}
+        </span>
       </td>
 
       <td className="py-2 px-3.5">

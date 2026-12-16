@@ -86,7 +86,7 @@ export const PeriodPicker: React.FC<PeriodPickerProps> = ({
       on ? 'bg-white text-blue-700 shadow-xs' : 'text-slate-600 hover:text-blue-700 hover:bg-blue-50'
     }`;
   const inputClass =
-    'w-full px-2 py-1.5 text-sm border border-slate-300 rounded-md text-slate-800 transition-colors duration-200 hover:border-blue-400 focus:border-blue-600 focus:ring-2 focus:ring-blue-100 outline-none';
+    'w-full min-w-0 px-2.5 py-1.5 text-xs font-medium tabular-nums border border-slate-300 rounded-md text-slate-800 transition-colors duration-200 hover:border-blue-400 focus:border-blue-600 focus:ring-2 focus:ring-blue-100 outline-none';
 
   return (
     <div ref={ref} className="relative">
@@ -124,9 +124,9 @@ export const PeriodPicker: React.FC<PeriodPickerProps> = ({
       </div>
 
       {open && (
-        <div role="dialog" aria-label="Choose dates" className="absolute right-0 top-full mt-2 z-30 w-72 bg-white rounded-xl border border-slate-200 shadow-xl p-3.5 space-y-3 animate-fadeIn">
-          <div className="grid grid-cols-2 gap-2">
-            <label className="text-xs font-medium text-slate-600 space-y-1">
+        <div role="dialog" aria-label="Choose dates" className="absolute right-0 top-full mt-2 z-30 w-80 max-w-[calc(100vw-2rem)] bg-white rounded-xl border border-slate-200 shadow-xl p-3.5 space-y-3 animate-fadeIn">
+          <div className="grid grid-cols-2 gap-2.5">
+            <label className="min-w-0 text-xs font-medium text-slate-600 space-y-1">
               <span className="block">From</span>
               <input
                 type="date"
@@ -144,7 +144,7 @@ export const PeriodPicker: React.FC<PeriodPickerProps> = ({
                 className={inputClass}
               />
             </label>
-            <label className="text-xs font-medium text-slate-600 space-y-1">
+            <label className="min-w-0 text-xs font-medium text-slate-600 space-y-1">
               <span className="block">To</span>
               <input
                 type="date"

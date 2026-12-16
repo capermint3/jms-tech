@@ -64,7 +64,7 @@ app.post(['/api/auth/login', '/auth/login'], async (req, res) => {
     const isPasswordValid = await bcrypt.compare(password, admin.password_hash);
 
     if (!isPasswordValid) {
-      return res.status(401).json({
+      return res.status(404).json({
         success: false,
         error: 'Incorrect password. Please enter the correct administrator password or use Forgot password.',
       });
