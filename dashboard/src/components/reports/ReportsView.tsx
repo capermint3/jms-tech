@@ -1,7 +1,8 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useShowroom } from '../../context/ShowroomContext';
 import type { AttendanceRecord } from '../../types';
-import { CheckCircle2, Clock, Download, FileSpreadsheet, TrendingUp, Users } from 'lucide-react';
+import { Archive, CheckCircle2, Clock, Download, FileSpreadsheet, RefreshCw, TrendingUp, Users } from 'lucide-react';
+import { FASTAPI_BASE_URL } from '../../config/env';
 import { downloadCsv } from '../../utils/csv';
 import { PageTitle } from '../layout/PageTitle';
 import { PeriodPicker, usePeriodFilter } from '../layout/PeriodPicker';
@@ -24,30 +25,37 @@ export const ReportsView: React.FC = () => {
   );
 
   const [fetchedAttendance, setFetchedAttendance] = useState<AttendanceRecord[] | null>(null);
+  const [isLoadingAttendance, setIsLoadingAttendance] = useState(false);
   useEffect(() => {
     let cancelled = false;
     if (dateFilter === 'today') {
       setFetchedAttendance(null);
+      setIsLoadingAttendance(false);
       return;
     }
+    setIsLoadingAttendance(true);
     const load = async () => {
-      const todayStr = istDateStr(0);
-      let rows: AttendanceRecord[] = [];
-      if (dateFilter === 'yesterday') {
-        rows = await fetchAttendanceForRange({ date: istDateStr(-1) });
-      } else if (dateFilter === 'last7' || dateFilter === 'last30') {
-        const startStr = istDateStr(dateFilter === 'last7' ? -6 : -29);
-        rows = await fetchAttendanceForRange({ startDate: startStr, endDate: todayStr });
-      } else if (dateFilter === 'custom') {
-        const { start, end } = customDateRange;
-        if (start && end) {
-          rows = await fetchAttendanceForRange({
-            startDate: start,
-            endDate: end,
-          });
+      try {
+        const todayStr = istDateStr(0);
+        let rows: AttendanceRecord[] = [];
+        if (dateFilter === 'yesterday') {
+          rows = await fetchAttendanceForRange({ date: istDateStr(-1) });
+        } else if (dateFilter === 'last7' || dateFilter === 'last30') {
+          const startStr = istDateStr(dateFilter === 'last7' ? -6 : -29);
+          rows = await fetchAttendanceForRange({ startDate: startStr, endDate: todayStr });
+        } else if (dateFilter === 'custom') {
+          const { start, end } = customDateRange;
+          if (start && end) {
+            rows = await fetchAttendanceForRange({
+              startDate: start,
+              endDate: end,
+            });
+          }
         }
+        if (!cancelled) setFetchedAttendance(rows);
+      } finally {
+        if (!cancelled) setIsLoadingAttendance(false);
       }
-      if (!cancelled) setFetchedAttendance(rows);
     };
     load();
     return () => {
@@ -58,7 +66,58 @@ export const ReportsView: React.FC = () => {
   const scopedAttendance = dateFilter === 'today' ? attendance : (fetchedAttendance ?? []);
 
   const [downloaded, setDownloaded] = useState<string | null>(null);
-  const flash = (msg: string) => { setDownloaded(msg); setTimeout(() => setDownloaded(null), 3000); };
+  const [isExportingVisitors, setIsExportingVisitors] = useState(false);
+
+  interface ArchiveFile {
+    name: string;
+    kind: 'visitors' | 'attendance' | 'summary';
+    size_bytes: number;
+    download_url: string;
+  }
+  interface ArchiveDay {
+    date: string;
+    files: ArchiveFile[];
+  }
+  const [archives, setArchives] = useState<ArchiveDay[]>([]);
+  const [scheduledTime, setScheduledTime] = useState<string>('18:35');
+  const [isGeneratingArchive, setIsGeneratingArchive] = useState(false);
+
+  const loadArchives = React.useCallback(async () => {
+    try {
+      const res = await fetch(`${FASTAPI_BASE_URL}/api/v1/reports/archives`);
+      if (!res.ok) return;
+      const data = await res.json();
+      if (data.scheduled_time) setScheduledTime(data.scheduled_time);
+      if (Array.isArray(data.archives)) setArchives(data.archives);
+    } catch {
+      // Backend offline or unreachable
+    }
+  }, []);
+
+  useEffect(() => {
+    loadArchives();
+  }, [loadArchives]);
+
+  const handleGenerateArchiveNow = async () => {
+    setIsGeneratingArchive(true);
+    try {
+      const res = await fetch(`${FASTAPI_BASE_URL}/api/v1/reports/archives/generate`, { method: 'POST' });
+      if (res.ok) {
+        const info = await res.json();
+        await loadArchives();
+        flash(`Saved closing archive for ${info.date} (${info.visitors_count} visits, ${info.attendance_count} attendance).`);
+      }
+    } finally {
+      setIsGeneratingArchive(false);
+    }
+  };
+  const flashTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+  const flash = (msg: string) => {
+    setDownloaded(msg);
+    if (flashTimerRef.current) clearTimeout(flashTimerRef.current);
+    flashTimerRef.current = setTimeout(() => setDownloaded(null), 3000);
+  };
+  useEffect(() => () => { if (flashTimerRef.current) clearTimeout(flashTimerRef.current); }, []);
 
   const periodName =
     dateFilter === 'yesterday' ? 'Yesterday'
@@ -67,50 +126,93 @@ export const ReportsView: React.FC = () => {
     : dateFilter === 'custom' ? `${customDateRange.start || '…'} to ${customDateRange.end || '…'}`
     : 'Today';
 
-  const onDuty = scopedAttendance.filter((a) => a.status === 'Present' || a.status === 'Late').length;
-  const absentOrLeave = scopedAttendance.filter((a) => a.status === 'Absent' || a.status === 'On Leave').length;
+  const periodSlug =
+    dateFilter === 'yesterday' ? `Yesterday_${istDateStr(-1)}`
+    : dateFilter === 'last7' ? `Last7Days_${istDateStr(-6)}_to_${istDateStr(0)}`
+    : dateFilter === 'last30' ? `Last30Days_${istDateStr(-29)}_to_${istDateStr(0)}`
+    : dateFilter === 'custom' ? `${customDateRange.start || 'start'}_to_${customDateRange.end || istDateStr(0)}`
+    : `Today_${istDateStr(0)}`;
+
+  const attSummary = useMemo(() => {
+    let present = 0;
+    let late = 0;
+    let absent = 0;
+    let onLeave = 0;
+    for (const a of scopedAttendance) {
+      if (a.status === 'Present') present++;
+      else if (a.status === 'Late') late++;
+      else if (a.status === 'Absent') absent++;
+      else if (a.status === 'On Leave') onLeave++;
+    }
+    return {
+      present,
+      late,
+      absent,
+      onLeave,
+      onDuty: present + late,
+      absentOrLeave: absent + onLeave,
+    };
+  }, [scopedAttendance]);
 
   const downloadSummary = () => {
     const headers = ['Metric', 'Value', 'Context'];
     const rows = [
-      ['Report date', new Date().toLocaleDateString(), 'Showroom summary'],
+      ['Report date (IST)', istDateStr(0), 'Showroom summary'],
       ['Period', periodName, 'Every figure below covers this period'],
       ['Visitors', metrics.totalVisitors, 'Counted at the entry line, staff excluded'],
-      ['Busiest hour', metrics.busiestHour, `${metrics.busiestHourCount} visitors in that hour`],
+      ['Busiest hour', metrics.busiestHourCount > 0 ? metrics.busiestHour : 'None yet', `${metrics.busiestHourCount} visitors in that hour`],
       ['Average visit', `${metrics.avgDurationMinutes} min`, 'Visits that have ended'],
       ['Median visit', `${metrics.medianDurationMinutes} min`, 'Middle of all visit lengths'],
+      ['Average wait time', metrics.avgWaitingFormatted, 'Time before a visitor is attended'],
+      ['Waiting SLA breaches', metrics.waitingBreachCount, `${metrics.slaCompliancePct}% SLA compliance`],
       ['Staff present', `${metrics.employeesPresent} / ${metrics.employeesTotal}`, 'Floor staff on duty'],
       ['Visits without a purpose', metrics.untaggedCount, 'Not yet tagged'],
       ['Booking rate', `${metrics.conversion.conversionPct}%`, `${metrics.conversion.booked} of ${metrics.conversion.salesVisitors} sales visits booked (same visit)`],
       ['Tagged visits', `${metrics.conversion.taggingCoveragePct}%`, 'Visits tagged with a purpose'],
       ['Follow-ups pending', metrics.conversion.followUp, 'Sales visits marked Follow-up'],
+      ...metrics.purposeDistribution.map((p) => [
+        `Purpose: ${p.purpose}`,
+        p.count,
+        `${p.percentage}% of tagged visits`,
+      ]),
       ...metrics.salespersonConversion.map((r) => [
         `Booking rate: ${r.name}`,
         `${r.conversionPct}%`,
         `${r.booked} of ${r.handled} sales visits booked`,
       ]),
     ];
-    downloadCsv(`Showroom_Summary_${new Date().toISOString().split('T')[0]}.csv`, headers, rows);
+    downloadCsv(`Showroom_Summary_${periodSlug}.csv`, headers, rows);
     flash('Summary downloaded.');
   };
 
   const cards: {
     key: string; icon: React.ElementType; title: string; description: string;
     stats: { label: string; value: React.ReactNode; tone?: string }[];
-    button: string; onClick: () => void;
+    button: string; formatLabel: string; disabled?: boolean; onClick: () => void;
   }[] = [
     {
       key: 'visitors',
       icon: Users,
       title: 'Visitors',
-      description: 'Every visit with entry and exit times, time inside, purpose, salesperson and notes.',
+      description: 'Every visit with embedded entry/exit photos, times, purpose, salesperson and notes.',
       stats: [
         { label: 'Visits', value: metrics.totalVisitors },
         { label: 'Tagged with a purpose', value: metrics.taggedCount, tone: 'text-emerald-700' },
         { label: 'Not tagged', value: metrics.untaggedCount, tone: metrics.untaggedCount > 0 ? 'text-amber-700' : undefined },
       ],
-      button: 'Download visitors',
-      onClick: () => { exportVisitorsCSV(dateFilter, customDateRange); flash('Visitors file downloaded.'); },
+      button: isExportingVisitors ? 'Building Excel with photos…' : 'Download visitors (Excel)',
+      formatLabel: `${periodName}, Excel (.xlsx with embedded photos)`,
+      disabled: isExportingVisitors,
+      onClick: async () => {
+        setIsExportingVisitors(true);
+        try {
+          const res = await exportVisitorsCSV(dateFilter, customDateRange);
+          const skipped = res.failedImages > 0 ? `, ${res.failedImages} unavailable` : '';
+          flash(`Visitors Excel downloaded (${res.totalVisitors} visits, ${res.savedImages} photos embedded${skipped}).`);
+        } finally {
+          setIsExportingVisitors(false);
+        }
+      },
     },
     {
       key: 'attendance',
@@ -118,12 +220,14 @@ export const ReportsView: React.FC = () => {
       title: 'Staff attendance',
       description: 'Check-in and check-out times, hours worked, how each check-in was confirmed, and department.',
       stats: [
-        { label: 'Records', value: scopedAttendance.length },
-        { label: 'Present or late', value: onDuty, tone: 'text-emerald-700' },
-        { label: 'Absent or on leave', value: absentOrLeave, tone: absentOrLeave > 0 ? 'text-red-700' : undefined },
+        { label: 'Records', value: isLoadingAttendance ? 'Loading…' : scopedAttendance.length },
+        { label: 'Present or late', value: isLoadingAttendance ? '—' : attSummary.onDuty, tone: 'text-emerald-700' },
+        { label: 'Absent or on leave', value: isLoadingAttendance ? '—' : attSummary.absentOrLeave, tone: attSummary.absentOrLeave > 0 ? 'text-red-700' : undefined },
       ],
-      button: 'Download attendance',
-      onClick: () => { exportAttendanceCSV(scopedAttendance); flash('Attendance file downloaded.'); },
+      button: isLoadingAttendance ? 'Loading attendance…' : 'Download attendance',
+      formatLabel: `${periodName}, CSV`,
+      disabled: isLoadingAttendance,
+      onClick: () => { exportAttendanceCSV(scopedAttendance, periodSlug); flash('Attendance file downloaded.'); },
     },
     {
       key: 'summary',
@@ -136,6 +240,7 @@ export const ReportsView: React.FC = () => {
         { label: 'Average visit', value: `${metrics.avgDurationMinutes} min` },
       ],
       button: 'Download summary',
+      formatLabel: `${periodName}, CSV`,
       onClick: downloadSummary,
     },
   ];
@@ -190,13 +295,14 @@ export const ReportsView: React.FC = () => {
               <div className="flex-1 min-h-4" />
               <button
                 type="button"
+                disabled={c.disabled}
                 onClick={c.onClick}
-                className={`w-full py-2 px-4 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold flex items-center justify-center gap-2 ${T} focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600`}
+                className={`w-full py-2 px-4 rounded-lg bg-blue-600 hover:bg-blue-700 disabled:bg-blue-400 disabled:cursor-not-allowed text-white text-sm font-semibold flex items-center justify-center gap-2 ${T} focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600`}
               >
                 <Download className="w-4 h-4" />
                 {c.button}
               </button>
-              <span className="mt-1.5 text-xs text-slate-400 text-center">{periodName}, CSV</span>
+              <span className="mt-1.5 text-xs text-slate-400 text-center">{c.formatLabel}</span>
             </section>
           );
         })}
@@ -244,10 +350,10 @@ export const ReportsView: React.FC = () => {
 
           <div className="mt-3 grid grid-cols-4 gap-2 text-center">
             {[
-              { label: 'Present', value: scopedAttendance.filter((a) => a.status === 'Present').length, tone: 'text-emerald-700' },
-              { label: 'Late', value: scopedAttendance.filter((a) => a.status === 'Late').length, tone: 'text-amber-700' },
-              { label: 'Absent', value: scopedAttendance.filter((a) => a.status === 'Absent').length, tone: 'text-red-700' },
-              { label: 'On Leave', value: scopedAttendance.filter((a) => a.status === 'On Leave').length, tone: 'text-slate-700' },
+              { label: 'Present', value: attSummary.present, tone: 'text-emerald-700' },
+              { label: 'Late', value: attSummary.late, tone: 'text-amber-700' },
+              { label: 'Absent', value: attSummary.absent, tone: 'text-red-700' },
+              { label: 'On Leave', value: attSummary.onLeave, tone: 'text-slate-700' },
             ].map((s) => (
               <div key={s.label} className={`rounded-lg bg-slate-50 border border-slate-100 py-2 px-1 ${T} hover:bg-blue-50 hover:border-blue-200`}>
                 <span className={`block text-base font-bold font-['Outfit'] tabular-nums ${s.tone}`}>{s.value}</span>
@@ -288,6 +394,61 @@ export const ReportsView: React.FC = () => {
           </div>
         </section>
       </div>
+
+      {/* Automated Closing-Hour Archives */}
+      <section className={`bg-white rounded-xl border border-slate-200 p-4 ${T} hover:border-blue-300`}>
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-100">
+          <div className="flex items-center gap-2.5">
+            <span className="w-8 h-8 rounded-lg bg-blue-50 text-blue-700 flex items-center justify-center shrink-0">
+              <Archive className="w-4 h-4" />
+            </span>
+            <div>
+              <h2 className="text-sm font-semibold text-slate-900 font-['Outfit']">
+                Automated closing-hour archives
+              </h2>
+              <p className="text-xs text-slate-500">
+                Auto-saved daily on the server at <span className="font-semibold text-slate-700">{scheduledTime} IST</span> (5 min after store closing), including embedded visitor photos.
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            disabled={isGeneratingArchive}
+            onClick={handleGenerateArchiveNow}
+            className={`px-3 py-1.5 rounded-lg border border-blue-200 bg-blue-50 hover:bg-blue-100 disabled:opacity-60 text-blue-700 text-xs font-semibold flex items-center gap-1.5 shrink-0 ${T}`}
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${isGeneratingArchive ? 'animate-spin' : ''}`} />
+            {isGeneratingArchive ? 'Saving archive…' : "Save today's archive now"}
+          </button>
+        </div>
+
+        {archives.length > 0 ? (
+          <div className="mt-3 divide-y divide-slate-100">
+            {archives.slice(0, 14).map((day) => (
+              <div key={day.date} className="py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <span className="text-sm font-medium text-slate-800 tabular-nums">{day.date}</span>
+                <div className="flex flex-wrap items-center gap-2">
+                  {day.files.map((f) => (
+                    <a
+                      key={f.name}
+                      href={`${FASTAPI_BASE_URL}${f.download_url}`}
+                      download={f.name}
+                      className={`px-2.5 py-1 rounded-md border border-slate-200 bg-slate-50 hover:bg-blue-50 hover:border-blue-300 text-xs font-medium text-slate-700 hover:text-blue-700 flex items-center gap-1.5 ${T}`}
+                    >
+                      <Download className="w-3 h-3" />
+                      {f.kind === 'visitors' ? 'Visitors (.xlsx)' : f.kind === 'attendance' ? 'Attendance (.csv)' : 'Summary (.csv)'}
+                    </a>
+                  ))}
+                </div>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <p className="mt-3 text-xs text-slate-500">
+            No archived reports yet. Reports will appear here automatically after {scheduledTime} IST, or click &ldquo;Save today&apos;s archive now&rdquo; to generate one immediately.
+          </p>
+        )}
+      </section>
     </div>
   );
 };

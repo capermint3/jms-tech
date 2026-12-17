@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { useShowroom } from '../../context/ShowroomContext';
-import type { DateFilterOption, VisitorRecord } from '../../types';
+import type { AttendanceRecord, DateFilterOption, VisitorRecord } from '../../types';
 import { formatLateDuration } from '../../utils/formatters';
 import {
   ArrowDownRight,
@@ -38,6 +38,8 @@ const daysAgo = (n: number) => { const d = new Date(); d.setDate(d.getDate() - n
 const fromIso = (iso: string) => new Date(`${iso}T12:00:00+05:30`);
 
 const istTodayStr = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date());
+const istDateStr = (offsetDays: number) =>
+  new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(daysAgo(-offsetDays));
 
 /** "09:30" (24h) -> "9:30 AM" */
 const to12h = (hhmm: string | null | undefined) => {
@@ -136,6 +138,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({ onNavigateTab, onTag
     storeHours,
     visitors,
     attendance,
+    fetchAttendanceForRange,
     quickCheckInEmployee,
     quickCheckOutEmployee,
     staffDepartmentDwell,
@@ -170,6 +173,68 @@ export const OverviewView: React.FC<OverviewViewProps> = ({ onNavigateTab, onTag
   const slaMinutes = waitingConfig?.slaCutoffMinutes || 15;
   const isToday = dateFilter === 'today';
   const periodText = PERIOD_LABEL[dateFilter];
+
+  const [periodAttendance, setPeriodAttendance] = useState<AttendanceRecord[] | null>(null);
+  const [isLoadingPeriodAttendance, setIsLoadingPeriodAttendance] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    if (dateFilter === 'today') {
+      setPeriodAttendance(null);
+      setIsLoadingPeriodAttendance(false);
+      return;
+    }
+    setIsLoadingPeriodAttendance(true);
+    (async () => {
+      try {
+        const todayStr = istDateStr(0);
+        let rows: AttendanceRecord[] = [];
+        if (dateFilter === 'yesterday') {
+          rows = await fetchAttendanceForRange({ date: istDateStr(-1) });
+        } else if (dateFilter === 'last7' || dateFilter === 'last30') {
+          rows = await fetchAttendanceForRange({
+            startDate: istDateStr(dateFilter === 'last7' ? -6 : -29),
+            endDate: todayStr,
+          });
+        } else if (dateFilter === 'custom' && customDateRange.start && customDateRange.end) {
+          rows = await fetchAttendanceForRange({
+            startDate: customDateRange.start,
+            endDate: customDateRange.end,
+          });
+        }
+        if (!cancelled) setPeriodAttendance(rows);
+      } finally {
+        if (!cancelled) setIsLoadingPeriodAttendance(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [dateFilter, customDateRange.start, customDateRange.end, fetchAttendanceForRange]);
+
+  const activeAttendance = useMemo(
+    () => (isToday ? attendance : (periodAttendance ?? [])),
+    [isToday, attendance, periodAttendance],
+  );
+
+  const staffSummary = useMemo(() => {
+    let present = 0;
+    let late = 0;
+    let absentOrLeave = 0;
+    let onDuty = 0;
+    for (const a of activeAttendance) {
+      if (a.status === 'Present') {
+        present++;
+        onDuty++;
+      } else if (a.status === 'Late') {
+        late++;
+        onDuty++;
+      } else if (a.status === 'Absent' || a.status === 'On Leave') {
+        absentOrLeave++;
+      }
+    }
+    return { present, late, absentOrLeave, onDuty, total: activeAttendance.length };
+  }, [activeAttendance]);
   const periodHeading = useMemo(() => {
     const long: Intl.DateTimeFormatOptions = { weekday: 'long', day: 'numeric', month: 'long' };
     const short: Intl.DateTimeFormatOptions = { day: 'numeric', month: 'short' };
@@ -580,15 +645,21 @@ export const OverviewView: React.FC<OverviewViewProps> = ({ onNavigateTab, onTag
         </Panel>
 
         <Panel
-          title="Staff today"
-          subtitle={`${metrics.employeesOnDuty} of ${metrics.employeesTotal} on duty`}
+          title={isToday ? 'Staff today' : 'Staff'}
+          subtitle={
+            isLoadingPeriodAttendance
+              ? 'Loading…'
+              : isToday
+              ? `${staffSummary.onDuty} of ${staffSummary.total} on duty`
+              : `${staffSummary.onDuty} of ${staffSummary.total} present or late ${periodText}`
+          }
           action={{ label: 'Attendance', onClick: () => onNavigateTab('attendance') }}
         >
           <div className="grid grid-cols-3 gap-2 mb-3 text-center">
             {[
-              { label: 'Present', n: metrics.employeesPresent, c: 'text-emerald-700' },
-              { label: 'Late', n: metrics.employeesLate, c: 'text-amber-700' },
-              { label: 'Absent or leave', n: metrics.employeesAbsent + metrics.employeesOnLeave, c: 'text-slate-700' },
+              { label: 'Present', n: staffSummary.present, c: 'text-emerald-700' },
+              { label: 'Late', n: staffSummary.late, c: 'text-amber-700' },
+              { label: 'Absent or leave', n: staffSummary.absentOrLeave, c: 'text-slate-700' },
             ].map((s) => (
               <div key={s.label} className="rounded-lg bg-slate-50 py-2 transition-colors duration-200 ease-out hover:bg-blue-50">
                 <span className={`block text-lg font-bold font-['Outfit'] tabular-nums ${s.c}`}>{s.n}</span>
@@ -597,9 +668,12 @@ export const OverviewView: React.FC<OverviewViewProps> = ({ onNavigateTab, onTag
             ))}
           </div>
           <ul className="divide-y divide-slate-100">
-            {attendance.slice(0, 5).map((att) => {
+            {activeAttendance.slice(0, 5).map((att) => {
               const isLate = att.status === 'Late';
               const onDuty = att.status === 'Present' || isLate;
+              const detailText = att.checkInTime
+                ? `In ${att.checkInTime}${isLate && att.lateMinutes ? `, ${formatLateDuration(att.lateMinutes)} late` : ''}${att.checkOutTime ? `, out ${att.checkOutTime}` : ''}`
+                : att.status;
               return (
                 <li key={att.id} className="flex items-center gap-2.5 py-2 px-1.5 -mx-1.5 rounded-md transition-colors duration-200 ease-out hover:bg-blue-50">
                   <span className="relative">
@@ -609,34 +683,38 @@ export const OverviewView: React.FC<OverviewViewProps> = ({ onNavigateTab, onTag
                   <div className="min-w-0 flex-1">
                     <span className="block text-sm font-medium text-slate-900 truncate">{att.employeeName}</span>
                     <span className="block text-xs text-slate-500 truncate">
-                      {att.checkInTime
-                        ? `In ${att.checkInTime}${isLate && att.lateMinutes ? `, ${formatLateDuration(att.lateMinutes)} late` : ''}${att.checkOutTime ? `, out ${att.checkOutTime}` : ''}`
-                        : att.status}
+                      {!isToday && att.date ? `${att.date} · ${detailText}` : detailText}
                     </span>
                   </div>
-                  {att.checkInTime && !att.checkOutTime ? (
-                    <button
-                      type="button"
-                      onClick={() => quickCheckOutEmployee(att.employeeId)}
-                      className="shrink-0 px-2 py-1 rounded-md text-xs font-medium border border-slate-300 text-slate-700 transition-colors duration-200 hover:border-blue-500 hover:bg-blue-50 hover:text-blue-700 focus-visible:outline-2 focus-visible:outline-blue-600"
-                    >
-                      Check out
-                    </button>
-                  ) : !att.checkInTime ? (
-                    <button
-                      type="button"
-                      onClick={() => quickCheckInEmployee(att.employeeId)}
-                      className="shrink-0 px-2 py-1 rounded-md text-xs font-medium bg-emerald-600 text-white hover:bg-emerald-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-600"
-                    >
-                      Check in
-                    </button>
+                  {isToday ? (
+                    att.checkInTime && !att.checkOutTime ? (
+                      <button
+                        type="button"
+                        onClick={() => quickCheckOutEmployee(att.employeeId)}
+                        className="shrink-0 px-2 py-1 rounded-md text-xs font-medium border border-slate-300 text-slate-700 transition-colors duration-200 hover:border-blue-500 hover:bg-blue-50 hover:text-blue-700 focus-visible:outline-2 focus-visible:outline-blue-600"
+                      >
+                        Check out
+                      </button>
+                    ) : !att.checkInTime ? (
+                      <button
+                        type="button"
+                        onClick={() => quickCheckInEmployee(att.employeeId)}
+                        className="shrink-0 px-2 py-1 rounded-md text-xs font-medium bg-emerald-600 text-white hover:bg-emerald-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-600"
+                      >
+                        Check in
+                      </button>
+                    ) : (
+                      <span className="shrink-0 text-xs text-slate-400">Done</span>
+                    )
                   ) : (
-                    <span className="shrink-0 text-xs text-slate-400">Done</span>
+                    <span className="shrink-0 text-xs text-slate-400">{att.status}</span>
                   )}
                 </li>
               );
             })}
-            {attendance.length === 0 && <li className="py-3 text-sm text-slate-500">No staff records for today.</li>}
+            {!isLoadingPeriodAttendance && activeAttendance.length === 0 && (
+              <li className="py-3 text-sm text-slate-500">No staff records {periodText}.</li>
+            )}
           </ul>
         </Panel>
       </div>

@@ -5,7 +5,7 @@ from fastapi import FastAPI, Request, status
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from app.api.routes import HEALTH
-from app.api.v1 import analytics, cameras, employees, identity, departments, settings as settings_api, visitors
+from app.api.v1 import analytics, cameras, employees, identity, departments, reports, settings as settings_api, visitors
 from app.core.config import settings
 from app.core.logging import logger, setup_logging
 from app.db.base import Base
@@ -15,6 +15,7 @@ from app.repositories.department_repo import DepartmentRepository
 from app.services.employee_service import global_employee_recognizer
 from app.services.retention_service import retention_scheduler
 from app.services.exit_recheck_service import exit_recheck_scheduler
+from app.services.daily_report_service import daily_report_scheduler
 from app.workers.video_worker import worker_manager
 
 
@@ -74,10 +75,13 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         retention_scheduler.start()
     if settings.APP_ENV != "testing" and settings.EXIT_DELAYED_RECHECK_ENABLED:
         exit_recheck_scheduler.start()
+    if settings.APP_ENV != "testing":
+        daily_report_scheduler.start()
     yield
     logger.info("Shutting down %s. Terminating all background video workers...", settings.APP_NAME)
     retention_scheduler.stop()
     exit_recheck_scheduler.stop()
+    daily_report_scheduler.stop()
     worker_manager.stop_all()
 
 
@@ -131,6 +135,7 @@ app.include_router(identity.router)
 app.include_router(employees.router)
 app.include_router(departments.router)
 app.include_router(visitors.router)
+app.include_router(reports.router)
 app.include_router(settings_api.router)
 
 

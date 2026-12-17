@@ -32,8 +32,10 @@ app.post(['/api/auth/login', '/auth/login'], async (req, res) => {
     return res.status(400).json({ success: false, error: 'Email and password are required.' });
   }
 
+  const adminEmail = (process.env.ADMIN_EMAIL || process.env.VITE_ADMIN_EMAIL || 'automuskagent@gmail.com').trim().toLowerCase();
+  const adminPassword = process.env.ADMIN_PASSWORD || process.env.VITE_ADMIN_PASSWORD || 'Admin@123';
   const trimmedEmail = email.trim().toLowerCase();
-  const isMasterDemo = trimmedEmail === 'automuskagent@gmail.com' && password === 'Admin@123';
+  const isMasterDemo = trimmedEmail === adminEmail && password === adminPassword;
 
   try {
     const result = await pool.query('SELECT * FROM admins WHERE LOWER(email) = $1', [trimmedEmail]);
@@ -101,7 +103,7 @@ app.post(['/api/auth/login', '/auth/login'], async (req, res) => {
       });
     }
 
-    if (trimmedEmail === 'automuskagent@gmail.com') {
+    if (trimmedEmail === adminEmail) {
       return res.status(404).json({
         success: false,
         error: 'Incorrect password. Please enter the correct administrator password or use Forgot password.',

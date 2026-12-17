@@ -49,14 +49,16 @@ export async function initDatabase() {
     `);
 
     // Check if default admin exists
-    const checkAdmin = await client.query('SELECT * FROM admins WHERE LOWER(email) = $1', ['automuskagent@gmail.com']);
+    const defaultAdminEmail = (process.env.ADMIN_EMAIL || process.env.VITE_ADMIN_EMAIL || 'automuskagent@gmail.com').trim().toLowerCase();
+    const defaultAdminPassword = process.env.ADMIN_PASSWORD || process.env.VITE_ADMIN_PASSWORD || 'Admin@123';
+    const checkAdmin = await client.query('SELECT * FROM admins WHERE LOWER(email) = $1', [defaultAdminEmail]);
     if (checkAdmin.rows.length === 0) {
-      const defaultHash = await bcrypt.hash('Admin@123', 10);
+      const defaultHash = await bcrypt.hash(defaultAdminPassword, 10);
       await client.query(
         'INSERT INTO admins (name, email, password_hash, role) VALUES ($1, $2, $3, $4)',
-        ['Capermint Administrator', 'automuskagent@gmail.com', defaultHash, 'admin']
+        ['Capermint Administrator', defaultAdminEmail, defaultHash, 'admin']
       );
-      console.log('[PostgreSQL] Default administrator account seeded: automuskagent@gmail.com');
+      console.log(`[PostgreSQL] Default administrator account seeded: ${defaultAdminEmail}`);
     }
 
     client.release();

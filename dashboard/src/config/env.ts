@@ -13,11 +13,8 @@ export const APP_ENV: AppEnvironment = rawEnv === 'PROD' ? 'PROD' : 'LOCAL';
 export const IS_LOCAL = APP_ENV === 'LOCAL';
 export const IS_PROD = APP_ENV === 'PROD';
 
-// A Cloudflare quick tunnel gets a new random URL on every restart. Instead of redeploying,
-// open the dashboard once as  https://<dashboard>/?api=https://xxxx.trycloudflare.com  and
-// the URL is remembered in this browser. Only trycloudflare.com hosts are accepted so a
-// crafted link can't point the dashboard (and its login calls) at someone else's server.
-const API_OVERRIDE_KEY = 'jms_api_url';
+// Optional per-session override via ?api=https://xxxx.trycloudflare.com (never persisted to
+// localStorage so an expired quick-tunnel URL cannot break future visits).
 const isAllowedTunnel = (value: string): boolean => {
   try {
     const u = new URL(value);
@@ -30,16 +27,14 @@ const resolveProdApiUrl = (): string => {
   const fallback = import.meta.env.VITE_PROD_API_URL || '';
   if (typeof window === 'undefined') return fallback;
   try {
+    // Purge any stale tunnel override left by earlier versions.
+    localStorage.removeItem('jms_api_url');
     const fromQuery = new URLSearchParams(window.location.search).get('api');
     if (fromQuery && isAllowedTunnel(fromQuery)) {
-      const clean = new URL(fromQuery).origin;
-      localStorage.setItem(API_OVERRIDE_KEY, clean);
-      return clean;
+      return new URL(fromQuery).origin;
     }
-    const saved = localStorage.getItem(API_OVERRIDE_KEY);
-    if (saved && isAllowedTunnel(saved)) return saved;
   } catch {
-    // localStorage unavailable (private mode etc.): use the build-time URL
+    // Ignore storage/URL errors and use the build-time URL
   }
   return fallback;
 };

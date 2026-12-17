@@ -32,6 +32,7 @@ import {
 import { cameraService, DepartmentModel } from '../services/cameraService';
 import { FASTAPI_BASE_URL } from '../config/env';
 import { downloadCsv } from '../utils/csv';
+import { exportVisitorsExcel } from '../utils/visitorExcel';
 
 interface ShowroomContextType {
   // Visitors
@@ -134,8 +135,11 @@ interface ShowroomContextType {
   lastSimulatedEvent: string | null;
 
   // CSV Export
-  exportVisitorsCSV: (period?: DateFilterOption, customRange?: { start: string; end: string }) => void;
-  exportAttendanceCSV: (rows?: AttendanceRecord[]) => void;
+  exportVisitorsCSV: (
+    period?: DateFilterOption,
+    customRange?: { start: string; end: string },
+  ) => Promise<{ totalVisitors: number; savedImages: number; failedImages: number }>;
+  exportAttendanceCSV: (rows?: AttendanceRecord[], periodLabel?: string) => void;
 }
 
 export interface ShowroomMetrics {
@@ -191,6 +195,62 @@ const pushShowroomHours = (openingTime: string, closingTime: string) => {
   }).catch((err) => console.warn('Backend showroom hours save failed:', err));
 };
 
+/**
+ * Polls `fn` while the tab is visible and refreshes on tab focus.
+ * If `fn` returns `false` (e.g. backend unreachable), backs off exponentially up to 60s
+ * to avoid flooding the network/console with failed requests.
+ */
+const startVisibilityInterval = (
+  fn: () => Promise<boolean | void> | boolean | void,
+  intervalMs: number,
+): (() => void) => {
+  let stopped = false;
+  let timerId: ReturnType<typeof setTimeout> | null = null;
+  let currentDelay = intervalMs;
+  const maxDelay = Math.max(intervalMs, 60000);
+
+  const scheduleNext = (delay: number) => {
+    if (stopped) return;
+    if (timerId) clearTimeout(timerId);
+    timerId = setTimeout(runTick, delay);
+  };
+
+  const runTick = async () => {
+    if (stopped) return;
+    if (typeof document !== 'undefined' && document.hidden) {
+      scheduleNext(currentDelay);
+      return;
+    }
+    try {
+      const ok = await fn();
+      currentDelay = ok === false ? Math.min(currentDelay * 2, maxDelay) : intervalMs;
+    } catch {
+      currentDelay = Math.min(currentDelay * 2, maxDelay);
+    }
+    scheduleNext(currentDelay);
+  };
+
+  const onVisibilityChange = () => {
+    if (!stopped && !document.hidden) {
+      currentDelay = intervalMs;
+      runTick();
+    }
+  };
+
+  if (typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', onVisibilityChange);
+  }
+  scheduleNext(intervalMs);
+
+  return () => {
+    stopped = true;
+    if (timerId) clearTimeout(timerId);
+    if (typeof document !== 'undefined') {
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    }
+  };
+};
+
 export const ShowroomProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [visitors, setVisitors] = useState<VisitorRecord[]>(() => {
     // Purge legacy mock seed data so visitor list is populated strictly by real detections
@@ -205,7 +265,7 @@ export const ShowroomProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           (v.avatarUrl && v.avatarUrl.includes('unsplash.com')) ||
           (v.date && v.date !== todayStr) ||
           v.id.startsWith('vis-10') ||
-          v.id.startsWith('vis-11')
+          v.id.startsWith('vis-11') 
       );
       if (hasStaleOrMock) {
         localStorage.removeItem('capermint_visitors');
@@ -374,36 +434,37 @@ export const ShowroomProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       }
     };
 
-    const fetchBackendAttendance = async () => {
-      if (pendingPunchCountRef.current > 0) return;
+    const fetchBackendAttendance = async (): Promise<boolean> => {
+      if (pendingPunchCountRef.current > 0) return true;
       const seqBefore = attendanceMutationSeqRef.current;
       try {
-        const res = await fetch(`${FASTAPI_BASE_URL}/api/v1/attendance/daily`);
-        if (res.ok) {
-          const data = await res.json();
-          if (
-            isMounted &&
-            seqBefore === attendanceMutationSeqRef.current &&
-            pendingPunchCountRef.current === 0 &&
-            data.records &&
-            Array.isArray(data.records)
-          ) {
-            const mapped: AttendanceRecord[] = data.records.map(mapBackendAttendanceRecord);
-            setAttendance(mapped);
-          }
+        const res = await fetch(`${FASTAPI_BASE_URL}/api/v1/attendance/daily?attendance_date=${encodeURIComponent(istDateStr(0))}`);
+        if (!res.ok) return false;
+        const data = await res.json();
+        if (
+          isMounted &&
+          seqBefore === attendanceMutationSeqRef.current &&
+          pendingPunchCountRef.current === 0 &&
+          data.records &&
+          Array.isArray(data.records)
+        ) {
+          const mapped: AttendanceRecord[] = data.records.map(mapBackendAttendanceRecord);
+          setAttendance(mapped);
         }
+        return true;
       } catch (err) {
         console.warn('Backend daily attendance not reachable:', err);
+        return false;
       }
     };
 
     fetchBackendEmployees();
     fetchBackendAttendance();
-    const attInterval = setInterval(fetchBackendAttendance, 5000);
+    const stopPolling = startVisibilityInterval(fetchBackendAttendance, 5000);
 
     return () => {
       isMounted = false;
-      clearInterval(attInterval);
+      stopPolling();
     };
   }, []);
 
@@ -748,6 +809,7 @@ export const ShowroomProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     setSectionCounts({ sales: 0, accounts: 0 });
     setSectionOccupancy({ sales: 0, accounts: 0 });
     setStaffDepartmentDwell({});
+    lastSyncedFootfallRef.current = 0;
     setLastSyncedFootfall(0);
     localStorage.removeItem('capermint_visitors');
     localStorage.removeItem('jms_visitors');
@@ -762,6 +824,7 @@ export const ShowroomProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       setStoreHours((prev) => ({ ...prev, actualFirstEntryToday: null, actualLastExitToday: null }));
       setSectionCounts({ sales: 0, accounts: 0 });
       setSectionOccupancy({ sales: 0, accounts: 0 });
+      lastSyncedFootfallRef.current = 0;
       setLastSyncedFootfall(0);
       await refreshVisitors();
     }
@@ -786,15 +849,13 @@ export const ShowroomProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
   useEffect(() => {
     refreshVisitors();
-    const visInterval = setInterval(refreshVisitors, 2500);
-    return () => clearInterval(visInterval);
+    return startVisibilityInterval(refreshVisitors, 10000);
   }, []);
 
-  // History changes rarely (tags/merges); refetch when the window widens and once a minute.
+  // History changes rarely (tags/merges); refetch when the window widens and every 2 minutes.
   useEffect(() => {
     refreshVisitorHistory(visitorHistoryFrom);
-    const histInterval = setInterval(() => refreshVisitorHistory(visitorHistoryFrom), 60000);
-    return () => clearInterval(histInterval);
+    return startVisibilityInterval(() => refreshVisitorHistory(visitorHistoryFrom), 120000);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [visitorHistoryFrom]);
 
@@ -1116,6 +1177,7 @@ export const ShowroomProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         ? 'ON_LEAVE'
         : 'ABSENT';
 
+    attendanceMutationSeqRef.current += 1;
     try {
       const res = await fetch(`${FASTAPI_BASE_URL}/api/v1/attendance/override`, {
         method: 'POST',
@@ -1177,6 +1239,7 @@ export const ShowroomProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         workHours: r.total_work_hours || 0,
         method: r.entry_review === 'CONFIRMED' ? 'Owner-confirmed sighting' : 'Manual Override',
       }));
+      attendanceMutationSeqRef.current += 1;
       return { ok: true };
     } catch (err) {
       console.warn('Backend attendance override failed:', err);
@@ -1192,6 +1255,7 @@ export const ShowroomProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   ): Promise<{ ok: boolean; error?: string }> => {
     const target = findAttendanceRecord(recordId);
     if (!target) return { ok: false, error: 'Attendance record not found.' };
+    attendanceMutationSeqRef.current += 1;
     try {
       const res = await fetch(`${FASTAPI_BASE_URL}/api/v1/attendance/review-entry`, {
         method: 'POST',
@@ -1225,6 +1289,7 @@ export const ShowroomProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         lateMinutes: r.late_minutes ?? 0,
         method: action === 'CONFIRM' ? 'Owner-confirmed sighting' : item.method,
       }));
+      attendanceMutationSeqRef.current += 1;
       return { ok: true };
     } catch (err) {
       console.warn('Backend entry review failed:', err);
@@ -1234,12 +1299,18 @@ export const ShowroomProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
   const quickCheckInEmployee = async (employeeId: string) => {
     const now = new Date();
+    const fmt = (iso?: string | null) =>
+      iso ? new Date(iso).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: true }) : null;
+    const img = (u?: string | null) =>
+      u ? (u.startsWith('http') || u.startsWith('data:') ? u : `${FASTAPI_BASE_URL}${u}`) : null;
     const timeStr = now.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: true });
+    let previousRecord: AttendanceRecord | undefined;
     attendanceMutationSeqRef.current += 1;
     pendingPunchCountRef.current += 1;
     setAttendance((prev) =>
       prev.map((item) => {
         if (item.employeeId === employeeId) {
+          previousRecord = item;
           return {
             ...item,
             checkInTime: timeStr,
@@ -1252,7 +1323,7 @@ export const ShowroomProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     );
 
     try {
-      await fetch(`${FASTAPI_BASE_URL}/api/v1/attendance/punch`, {
+      const res = await fetch(`${FASTAPI_BASE_URL}/api/v1/attendance/punch`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -1261,8 +1332,41 @@ export const ShowroomProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           confidence: 1.0,
         }),
       });
+      if (!res.ok) {
+        console.warn('Backend quick check-in failed:', res.status);
+        if (previousRecord) {
+          const rollback = previousRecord;
+          setAttendance((prev) => prev.map((item) => (item.employeeId === employeeId ? rollback : item)));
+        }
+        return;
+      }
+      const r = await res.json();
+      setAttendance((prev) =>
+        prev.map((item) => {
+          if (item.employeeId !== employeeId) return item;
+          return {
+            ...item,
+            checkInTime: fmt(r.first_check_in) ?? item.checkInTime,
+            checkOutTime: r.last_check_out ? fmt(r.last_check_out) : null,
+            checkInImageUrl: img(r.check_in_image_url) ?? item.checkInImageUrl,
+            status:
+              r.status === 'LATE'
+                ? 'Late'
+                : r.status === 'ABSENT'
+                ? 'Absent'
+                : r.status === 'ON_LEAVE'
+                ? 'On Leave'
+                : 'Present',
+            workHours: r.total_work_hours ?? item.workHours,
+          };
+        })
+      );
     } catch (err) {
       console.warn('Backend quick check-in failed:', err);
+      if (previousRecord) {
+        const rollback = previousRecord;
+        setAttendance((prev) => prev.map((item) => (item.employeeId === employeeId ? rollback : item)));
+      }
     } finally {
       pendingPunchCountRef.current = Math.max(0, pendingPunchCountRef.current - 1);
       attendanceMutationSeqRef.current += 1;
@@ -1271,12 +1375,18 @@ export const ShowroomProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
   const quickCheckOutEmployee = async (employeeId: string) => {
     const now = new Date();
+    const fmt = (iso?: string | null) =>
+      iso ? new Date(iso).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: true }) : null;
+    const img = (u?: string | null) =>
+      u ? (u.startsWith('http') || u.startsWith('data:') ? u : `${FASTAPI_BASE_URL}${u}`) : null;
     const timeStr = now.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: true });
+    let previousRecord: AttendanceRecord | undefined;
     attendanceMutationSeqRef.current += 1;
     pendingPunchCountRef.current += 1;
     setAttendance((prev) =>
       prev.map((item) => {
         if (item.employeeId === employeeId) {
+          previousRecord = item;
           // A manual checkout has no photo: never keep an earlier camera checkout's photo.
           const segs = item.segments ? [...item.segments] : [];
           const last = segs[segs.length - 1];
@@ -1305,19 +1415,33 @@ export const ShowroomProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           confidence: 1.0,
         }),
       });
-      if (res.ok) {
-        // A manual checkout has no photo (the backend returns null); keep the branch for any future capture.
-        const r = await res.json();
-        const u: string | null = r.check_out_image_url || null;
-        if (u) {
-          const url = u.startsWith('http') || u.startsWith('data:') ? u : `${FASTAPI_BASE_URL}${u}`;
-          setAttendance((prev) =>
-            prev.map((item) => (item.employeeId === employeeId ? { ...item, checkOutImageUrl: url } : item))
-          );
+      if (!res.ok) {
+        console.warn('Backend quick check-out failed:', res.status);
+        if (previousRecord) {
+          const rollback = previousRecord;
+          setAttendance((prev) => prev.map((item) => (item.employeeId === employeeId ? rollback : item)));
         }
+        return;
       }
+      const r = await res.json();
+      setAttendance((prev) =>
+        prev.map((item) => {
+          if (item.employeeId !== employeeId) return item;
+          return {
+            ...item,
+            checkInTime: fmt(r.first_check_in) ?? item.checkInTime,
+            checkOutTime: fmt(r.last_check_out) ?? item.checkOutTime,
+            checkOutImageUrl: img(r.check_out_image_url),
+            workHours: r.total_work_hours ?? item.workHours,
+          };
+        })
+      );
     } catch (err) {
       console.warn('Backend quick check-out failed:', err);
+      if (previousRecord) {
+        const rollback = previousRecord;
+        setAttendance((prev) => prev.map((item) => (item.employeeId === employeeId ? rollback : item)));
+      }
     } finally {
       pendingPunchCountRef.current = Math.max(0, pendingPunchCountRef.current - 1);
       attendanceMutationSeqRef.current += 1;
@@ -1407,10 +1531,10 @@ export const ShowroomProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       }
     };
     sync(true);
-    const interval = setInterval(() => sync(false), 60000);
+    const stopPolling = startVisibilityInterval(() => sync(false), 60000);
     return () => {
       cancelled = true;
-      clearInterval(interval);
+      stopPolling();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -1469,6 +1593,8 @@ export const ShowroomProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   }>>({});
 
   const [departments, setDepartments] = useState<DepartmentModel[]>([]);
+  const departmentsRef = React.useRef<DepartmentModel[]>([]);
+  departmentsRef.current = departments;
 
   const refreshDepartments = async () => {
     try {
@@ -1502,22 +1628,25 @@ export const ShowroomProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
   useEffect(() => {
     refreshDepartments();
-    const deptInterval = setInterval(refreshDepartments, 3000);
-    return () => clearInterval(deptInterval);
+    return startVisibilityInterval(refreshDepartments, 60000);
   }, []);
 
   // Real-time backend footfall polling (receives live entries from local AI detector / edge client)
   const [lastSyncedFootfall, setLastSyncedFootfall] = useState<number | null>(null);
+  const lastSyncedFootfallRef = React.useRef<number | null>(null);
 
   useEffect(() => {
     let isMounted = true;
 
-    const pollFootfall = async () => {
+    const pollFootfall = async (): Promise<boolean> => {
       try {
         const data = await cameraService.getFootfall();
-        if (!isMounted || !data) return;
+        if (!isMounted) return true;
+        if (!data) return false;
 
-        const activeIds = new Set(departments.filter((d) => d.is_active !== false).map((d) => d.id.toLowerCase()));
+        const activeIds = new Set(
+          departmentsRef.current.filter((d) => d.is_active !== false).map((d) => d.id.toLowerCase()),
+        );
 
         if (data.section_counts) {
           setSectionCounts((prev) => {
@@ -1549,27 +1678,30 @@ export const ShowroomProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
         const backendTotal = typeof data.total_entries === 'number' ? data.total_entries : 0;
 
-        // Sync edge detector line crossing count
-        if (lastSyncedFootfall === null || lastSyncedFootfall !== backendTotal) {
-          if (lastSyncedFootfall !== null && backendTotal > lastSyncedFootfall) {
-            const newEntriesCount = backendTotal - lastSyncedFootfall;
+        // Sync edge detector line crossing count via ref so updates don't tear down and re-trigger polling.
+        const prevTotal = lastSyncedFootfallRef.current;
+        if (prevTotal === null || prevTotal !== backendTotal) {
+          if (prevTotal !== null && backendTotal > prevTotal) {
+            const newEntriesCount = backendTotal - prevTotal;
             setLastSimulatedEvent(`Local AI Edge: Registered ${newEntriesCount} new visitor entry count from local camera.`);
           }
+          lastSyncedFootfallRef.current = backendTotal;
           setLastSyncedFootfall(backendTotal);
         }
+        return true;
       } catch {
-        // Ignore connection hiccups
+        return false;
       }
     };
 
     pollFootfall();
-    const interval = setInterval(pollFootfall, 3000);
+    const stopPolling = startVisibilityInterval(pollFootfall, 5000);
 
     return () => {
       isMounted = false;
-      clearInterval(interval);
+      stopPolling();
     };
-  }, [lastSyncedFootfall]);
+  }, []);
 
   // Dynamic analytics calculations for any requested period
   const getMetricsForPeriod = useCallback((
@@ -1948,55 +2080,36 @@ export const ShowroomProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     return visitors;
   };
 
-  // Export functions
-  const exportVisitorsCSV = (
+  const getPeriodFileSlug = (
     period: DateFilterOption = 'today',
     customRange: { start: string; end: string } = { start: '', end: '' },
-  ) => {
-    const headers = [
-      'Visitor ID',
-      'Date',
-      'First Seen Time',
-      'Last Seen Time',
-      'Exit Time',
-      'Visit Purpose',
-      'Outcome',
-      'Assigned Salesperson',
-      'Customer Name',
-      'Customer Phone',
-      'Duration (Mins)',
-      'Wait Time',
-      'Waiting SLA Status',
-      'Tagging Status',
-      'Zone',
-      'Staff Notes',
-      'System Notes',
-    ];
-
-    const rows = filterVisitorsByScope(period, customRange).map((v) => [
-      v.visitorId,
-      v.date,
-      v.firstSeenTime,
-      v.lastSeenTime || 'In Showroom',
-      v.exitTime || 'Active',
-      v.visitPurpose || 'Untagged',
-      v.visitOutcome || (isBookingPurpose(v.visitPurpose) ? 'Booked' : ''),
-      v.assignedSalesperson || 'Unassigned',
-      v.customerName || '',
-      v.customerPhone || '',
-      v.durationMinutes,
-      v.waitingFormatted || `${v.waitingSeconds || 0}s`,
-      v.waitingBreach ? 'SLA Breach (>15m)' : v.isWaiting ? 'Currently Waiting' : 'Attended',
-      v.taggingStatus,
-      v.zoneEntered || 'Showroom Floor',
-      v.staffNotes || '',
-      v.notes || '',
-    ]);
-
-    downloadCsv(`Showroom_Visitors_Report_${istDateStr(0)}.csv`, headers, rows);
+  ): string => {
+    if (period === 'yesterday') return `Yesterday_${istDateStr(-1)}`;
+    if (period === 'last7') return `Last7Days_${istDateStr(-6)}_to_${istDateStr(0)}`;
+    if (period === 'last30') return `Last30Days_${istDateStr(-29)}_to_${istDateStr(0)}`;
+    if (period === 'custom' && (customRange.start || customRange.end)) {
+      return `${customRange.start || 'start'}_to_${customRange.end || istDateStr(0)}`;
+    }
+    return `Today_${istDateStr(0)}`;
   };
 
-  const exportAttendanceCSV = (attendanceRows?: AttendanceRecord[]) => {
+  // Export functions
+  const exportVisitorsCSV = async (
+    period: DateFilterOption = 'today',
+    customRange: { start: string; end: string } = { start: '', end: '' },
+  ): Promise<{ totalVisitors: number; savedImages: number; failedImages: number }> => {
+    const slaMinutes = waitingConfig?.slaCutoffMinutes || 15;
+    const scopedVisitors = filterVisitorsByScope(period, customRange);
+    const slug = getPeriodFileSlug(period, customRange);
+    return exportVisitorsExcel({
+      visitors: scopedVisitors,
+      filename: `Showroom_Visitors_${slug}.xlsx`,
+      slaMinutes,
+      isBookingPurpose,
+    });
+  };
+
+  const exportAttendanceCSV = (attendanceRows?: AttendanceRecord[], periodLabel?: string) => {
     const headers = [
       'Employee ID',
       'Name',
@@ -2006,6 +2119,7 @@ export const ShowroomProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       'Check-in Time',
       'Check-out Time',
       'Status',
+      'Late (Mins)',
       'Work Hours',
       'Method',
     ];
@@ -2019,11 +2133,13 @@ export const ShowroomProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       a.checkInTime || 'N/A',
       a.checkOutTime || 'On Duty',
       a.status,
+      a.lateMinutes ?? 0,
       a.workHours,
       a.method,
     ]);
 
-    downloadCsv(`Showroom_Attendance_Report_${istDateStr(0)}.csv`, headers, rows);
+    const slug = periodLabel || istDateStr(0);
+    downloadCsv(`Showroom_Attendance_${slug}.csv`, headers, rows);
   };
 
   return (

@@ -73,26 +73,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       const data = await response.json();
 
       if (!response.ok || !data.success) {
-        // Fallback local check for default admin credentials
-        const isValid =
-          trimmedEmail === 'automuskagent@gmail.com' &&
-          passwordPlain === 'Admin@123';
-
-        if (isValid) {
-          const fallbackUser: User = {
-            id: '1',
-            name: 'Capermint Administrator',
-            email: trimmedEmail,
-            showroomName: 'Capermint Showroom',
-            role: 'owner',
-            createdAt: new Date().toISOString(),
-            avatarUrl: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=120&auto=format&fit=crop&q=80',
-          };
-          setUser(fallbackUser);
-          persistSession(fallbackUser, rememberMe);
-          return { success: true };
-        }
-
         return {
           success: false,
           error:
@@ -108,7 +88,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     } catch (apiErr) {
       console.warn('[Auth] Backend API unreachable, falling back to local verification:', apiErr);
 
-      // Fallback local check
+      // Fallback local check when running frontend without backend server
       const isValid =
         trimmedEmail === 'automuskagent@gmail.com' &&
         passwordPlain === 'Admin@123';

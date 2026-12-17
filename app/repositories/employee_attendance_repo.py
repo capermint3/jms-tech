@@ -375,27 +375,27 @@ class EmployeeAttendanceRepository:
                     daily.is_early_departure = False
                     daily.early_departure_minutes = 0.0
 
-                if event_type == "CHECK_OUT":
-                    daily.last_check_out = now
-                    # Always replace: a photo-less checkout must not keep an earlier visit's exit photo.
-                    daily.check_out_image_url = snapshot_url
-                elif snapshot_url and not daily.check_in_image_url:
-                    daily.check_in_image_url = snapshot_url
+            if event_type == "CHECK_OUT":
+                daily.last_check_out = now
+                # Always replace: a photo-less checkout must not keep an earlier visit's exit photo.
+                daily.check_out_image_url = snapshot_url
+            elif snapshot_url and not daily.check_in_image_url:
+                daily.check_in_image_url = snapshot_url
 
-                if event_type == "CHECK_IN":
-                    # Re-entry later in the day: the previous visit's last photo must not
-                    # become this visit's checkout photo.
-                    self._reset_last_seen(daily, now, snapshot_url)
-                elif event_type == "PRESENCE":
-                    self._set_last_seen(daily, now, snapshot_url)
+            if event_type == "CHECK_IN":
+                # Re-entry later in the day: the previous visit's last photo must not
+                # become this visit's checkout photo.
+                self._reset_last_seen(daily, now, snapshot_url)
+            elif event_type == "PRESENCE":
+                self._set_last_seen(daily, now, snapshot_url)
 
-                # Evaluate overall status
-                if daily.total_work_hours >= 7.0:
-                    daily.status = "LATE" if daily.is_late else "PRESENT"
-                elif daily.total_work_hours >= 4.0:
-                    daily.status = "HALF_DAY"
-                else:
-                    daily.status = "LATE" if daily.is_late else "PRESENT"
+            # Evaluate overall status
+            if daily.total_work_hours >= 7.0:
+                daily.status = "LATE" if daily.is_late else "PRESENT"
+            elif daily.total_work_hours >= 4.0:
+                daily.status = "HALF_DAY"
+            else:
+                daily.status = "LATE" if daily.is_late else "PRESENT"
 
             self.db.add(daily)
 

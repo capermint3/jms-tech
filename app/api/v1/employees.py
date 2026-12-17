@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import date, datetime
 from typing import Any, List, Optional
 import uuid
 from fastapi import APIRouter, Body, Depends, File, HTTPException, Query, UploadFile, status
@@ -18,6 +18,7 @@ from app.schemas.employee import (
     FaceEnrollmentRequest,
     ShowroomHours,
 )
+from app.repositories.employee_attendance_repo import IST
 from app.services.employee_service import EmployeeService
 
 router = APIRouter(tags=["Employee Management & Attendance"])
@@ -213,7 +214,7 @@ def get_daily_attendance_report(
             end_date=end_date,
             department=department,
         )
-    target_date = attendance_date or date.today()
+    target_date = attendance_date or datetime.now(IST).date()
     return service.get_daily_report(
         report_date=target_date,
         department=department,

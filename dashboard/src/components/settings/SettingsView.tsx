@@ -40,9 +40,10 @@ export const SettingsView: React.FC = () => {
   const raw = params.get('section') || 'cameras';
   const section: SectionId = SECTIONS.some((s) => s.id === raw) ? (raw as SectionId) : ALIASES[raw] || 'cameras';
 
-  // Camera count for the side list; refreshed whenever a section finishes saving.
+  // Load camera count once when opening Settings on a non-camera tab;
+  // when on 'cameras', CameraSettingsSection reports the count on load/save.
   useEffect(() => {
-    if (dirty) return;
+    if (section === 'cameras' || cameraCount !== null) return;
     let cancelled = false;
     cameraService
       .getCameraConfig()
@@ -51,7 +52,7 @@ export const SettingsView: React.FC = () => {
     return () => {
       cancelled = true;
     };
-  }, [section, dirty]);
+  }, [section, cameraCount]);
 
   const go = async (id: SectionId) => {
     if (id === section) return;
@@ -123,7 +124,9 @@ export const SettingsView: React.FC = () => {
         </nav>
 
         <div className="min-w-0">
-          {section === 'cameras' && <CameraSettingsSection onDirtyChange={setDirty} />}
+          {section === 'cameras' && (
+            <CameraSettingsSection onDirtyChange={setDirty} onCameraCountChange={setCameraCount} />
+          )}
           {section === 'zones' && <ZonesSection />}
           {section === 'hours' && <StoreHoursSection onDirtyChange={setDirty} />}
           {section === 'waiting' && <WaitingTimeSection onDirtyChange={setDirty} />}

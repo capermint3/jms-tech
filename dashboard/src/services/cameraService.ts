@@ -280,6 +280,8 @@ export const FALLBACK_CAMERAS: CameraModel[] = [
 ];
 
 class CameraService {
+  private inFlightConfig: Promise<DynamicCameraConfig> | null = null;
+
   private getBaseUrl(): string {
     // In local development, relative URLs like /api/v1 are proxied by Vite to http://127.0.0.1:8000
     // Direct FASTAPI_BASE_URL is also supported since CORS is enabled
@@ -511,7 +513,15 @@ class CameraService {
   /**
    * Get dynamic camera & vision AI configuration from camera_config.json
    */
-  async getCameraConfig(): Promise<DynamicCameraConfig> {
+  getCameraConfig(): Promise<DynamicCameraConfig> {
+    if (this.inFlightConfig) return this.inFlightConfig;
+    this.inFlightConfig = this.fetchCameraConfig().finally(() => {
+      this.inFlightConfig = null;
+    });
+    return this.inFlightConfig;
+  }
+
+  private async fetchCameraConfig(): Promise<DynamicCameraConfig> {
     try {
       const res = await fetch(`${this.getBaseUrl()}/api/v1/cameras/config`, { signal: AbortSignal.timeout(4000) });
       if (res.ok) {

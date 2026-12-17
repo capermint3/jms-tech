@@ -72,7 +72,14 @@ const withSingleEntrance = (cameras: Record<string, CameraChannelConfig>, entran
     Object.entries(cameras).map(([ch, c]) => [ch, { ...c, is_entrance: ch === entrance }]),
   ) as Record<string, CameraChannelConfig>;
 
-export const CameraSettingsSection: React.FC<SettingsSectionProps> = ({ onDirtyChange }) => {
+interface CameraSettingsSectionProps extends SettingsSectionProps {
+  onCameraCountChange?: (count: number) => void;
+}
+
+export const CameraSettingsSection: React.FC<CameraSettingsSectionProps> = ({
+  onDirtyChange,
+  onCameraCountChange,
+}) => {
   const { confirm } = useConfirmDialog();
   const [config, setConfig] = useState<DynamicCameraConfig>(DEFAULT_CAMERA_CONFIG);
   const [savedJson, setSavedJson] = useState<string>(JSON.stringify(DEFAULT_CAMERA_CONFIG));
@@ -95,6 +102,7 @@ export const CameraSettingsSection: React.FC<SettingsSectionProps> = ({ onDirtyC
   const markSaved = (c: DynamicCameraConfig) => {
     setConfig(c);
     setSavedJson(JSON.stringify(c));
+    onCameraCountChange?.(Object.keys(c.cameras).length);
   };
 
   const load = useCallback(async () => {

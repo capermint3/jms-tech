@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 from app.core.logging import logger
 from app.db.models.employee import Employee
 from app.core.showroom_hours import get_showroom_hours, is_configured as showroom_hours_configured, save_showroom_hours
-from app.repositories.employee_attendance_repo import EmployeeAttendanceRepository, ensure_tz_aware
+from app.repositories.employee_attendance_repo import EmployeeAttendanceRepository, IST, ensure_tz_aware
 from app.repositories.employee_repo import EmployeeRepository
 from app.schemas.employee import (
     AttendanceEntryReviewRequest,
@@ -517,7 +517,7 @@ class EmployeeService:
             end_date=end_date,
             department=department,
         )
-        return self._build_report_response(end_date or start_date or date.today(), rows)
+        return self._build_report_response(end_date or start_date or datetime.now(IST).date(), rows)
 
     def override_attendance(self, payload: AttendanceOverrideRequest) -> DailyAttendanceItem:
         allowed = {"PRESENT", "LATE", "ABSENT", "ON_LEAVE", "HALF_DAY"}
@@ -535,7 +535,7 @@ class EmployeeService:
                 detail=f"Employee '{payload.employee_id}' not found.",
             )
 
-        target_date = payload.date or datetime.now().date()
+        target_date = payload.date or datetime.now(IST).date()
         daily = self.attendance_repo.override_daily_attendance(
             employee_id=emp.employee_id,
             target_date=target_date,
@@ -554,7 +554,7 @@ class EmployeeService:
     def set_showroom_hours(self, payload: ShowroomHours) -> ShowroomHours:
         """Saves the operating hours (= every employee's shift) and re-evaluates today's lateness."""
         save_showroom_hours(payload.opening_time, payload.closing_time)
-        recomputed = self.attendance_repo.recompute_lateness(datetime.now().date())
+        recomputed = self.attendance_repo.recompute_lateness(datetime.now(IST).date())
         result = self.get_showroom_hours()
         result.recomputed_days = recomputed
         return result
@@ -567,7 +567,7 @@ class EmployeeService:
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail=f"Employee '{payload.employee_id}' not found.",
             )
-        target_date = payload.date or datetime.now().date()
+        target_date = payload.date or datetime.now(IST).date()
         try:
             daily = self.attendance_repo.review_entry(
                 employee_id=emp.employee_id,
@@ -584,7 +584,7 @@ class EmployeeService:
     def _daily_item(self, emp: Any, daily: Any) -> DailyAttendanceItem:
         """Builds the API view of a daily attendance row (live work hours while on duty, segments)."""
         work_hours = daily.total_work_hours or 0.0
-        if daily.date == datetime.now().date() and daily.first_check_in and not daily.last_check_out:
+        if daily.date == datetime.now(IST).date() and daily.first_check_in and not daily.last_check_out:
             now_utc = datetime.now(timezone.utc)
             first_in = ensure_tz_aware(daily.first_check_in)
             if first_in and now_utc >= first_in:
